@@ -145,9 +145,15 @@ class Line:
 class Program:
     flash: dict[int, int]              # word address -> word
     eeprom: dict[int, int]             # byte address -> byte
-    symbols: dict[str, int]            # user-defined symbols only
+    symbols: dict[str, int]            # user-defined symbols only, keys upper case
     labels: dict[str, tuple[str, int]]  # label -> (segment, address)
     lines: list[Line]
+    names: dict[str, str] = field(default_factory=dict)  # upper case -> as written
+
+    def symbol_table(self) -> list[tuple[str, int]]:
+        """(name as written, value), sorted by value."""
+        return sorted(((self.names.get(k, k), v) for k, v in self.symbols.items()),
+                      key=lambda kv: (kv[1], kv[0]))
 
     def code_labels(self) -> dict[int, str]:
         """Word address -> label, for the disassembler and debugger."""
@@ -189,14 +195,16 @@ class Program:
         out = []
         for ln in self.lines:
             if ln.words:
-                code = " ".join(f"{w:04X}" for w in ln.words)
+                code = " ".join(f"{w:04X}" for w in ln.words[:4])
+                if len(ln.words) > 4:
+                    code += " ..."
                 addr = f"{ln.address:04X}"
             elif ln.data:
                 code = " ".join(f"{b:02X}" for b in ln.data[:4])
                 addr = f"{ln.address:04X}"
             else:
                 code, addr = "", f"{ln.address:04X}" if ln.label else "    "
-            out.append(f"{ln.number:4d}  {addr}  {code:<10}  {ln.text}")
+            out.append(f"{ln.number:4d}  {addr}  {code:<10}  {ln.text.rstrip()}")
         return "\n".join(out)
 
 
@@ -453,7 +461,11 @@ class Assembler:
         lines = self._parse(source, filename, base)
         self._pass1(lines)
         flash, eeprom = self._pass2(lines)
-        prog = Program(flash, eeprom, dict(self.symbols), dict(self.labels), lines)
+        names = {n.upper(): n for n in self.labels}
+        for ln in lines:
+            if ln.op in (".equ", ".set") and ln.operands:
+                names.setdefault(ln.operands[0].upper(), ln.operands[0])
+        prog = Program(flash, eeprom, dict(self.symbols), dict(self.labels), lines, names)
         if self.target == "uno" and prog.end_byte > UNO_BOOTLOADER_BYTE:
             raise AsmError(
                 f"program ends at byte hex {prog.end_byte:04X}, past hex "

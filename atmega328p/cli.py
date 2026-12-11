@@ -283,12 +283,12 @@ def cmd_asm(args) -> int:
                          else f"{ln.segment} address hex {ln.address:04X}")
                 say(f"Line {ln.number}: label {ln.label} at {where}.")
         say("Symbols.")
-        for name, value in sorted(prog.symbols.items(), key=lambda kv: kv[1]):
+        for name, value in prog.symbol_table():
             say(f"{name} is hex {value:04X}, decimal {value}.")
     elif args.listing:
         print(prog.listing())
         print("\nSymbols:")
-        for name, value in sorted(prog.symbols.items(), key=lambda kv: kv[1]):
+        for name, value in prog.symbol_table():
             print(f"  {name:<20} 0x{value:04X}")
     return 0
 

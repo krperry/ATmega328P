@@ -82,7 +82,7 @@ class Commands(unittest.TestCase):
         src = self.write("p.asm", "start: ldi r16, 1\n")
         _, out, _ = run_cli("asm", src, "-l")
         self.assertIn("0000  E001", out)
-        self.assertIn("START", out)
+        self.assertIn("start                0x0000", out)
         _, out, _ = run_cli("-a", "asm", src, "-l")
         self.assertIn("Line 1, word hex 0000, words E001: start: ldi r16, 1", out)
 
