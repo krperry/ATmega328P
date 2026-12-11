@@ -162,8 +162,12 @@ VECTORS = [
 VECTOR_NUMBER = {name: i for i, (name, _) in enumerate(VECTORS)}
 
 # Pin descriptions for friendlier output.
-PIN_NOTES = {("B", 5): "the Uno's LED, Arduino pin 13",
-             ("D", 0): "RXD, Arduino pin 0", ("D", 1): "TXD, Arduino pin 1"}
+# What each pin is on an Arduino Uno.
+PIN_NOTES = {("D", n): f"Arduino pin {n}" for n in range(8)}
+PIN_NOTES.update({("B", n): f"Arduino pin {n + 8}" for n in range(6)})
+PIN_NOTES.update({("C", n): f"Arduino pin A{n}" for n in range(6)})
+PIN_NOTES.update({("B", 5): "the Uno's LED, Arduino pin 13",
+                  ("D", 0): "RXD, Arduino pin 0", ("D", 1): "TXD, Arduino pin 1"})
 
 
 def io_name(data_addr: int) -> str | None:

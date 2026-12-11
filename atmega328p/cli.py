@@ -149,7 +149,9 @@ def parse_pin(name: str) -> tuple[str, int]:
 
 def pin_event_text(port: str, bit: int, level: int, cpu, accessible: bool) -> str:
     if accessible:
-        return (f"Pin {describe.pin_text(port, bit)}, went {'high' if level else 'low'} "
+        name = describe.pin_text(port, bit)
+        sep = ", " if "," in name else " "
+        return (f"Pin {name}{sep}went {'high' if level else 'low'} "
                 f"at {cpu.elapsed:.6f} seconds.")
     note = " (LED)" if (port, bit) == ("B", 5) else ""
     return f"[{cpu.elapsed:12.6f} s] P{port}{bit}{note} -> {'high' if level else 'low'}"
