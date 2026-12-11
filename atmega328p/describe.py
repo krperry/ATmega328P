@@ -45,7 +45,7 @@ STOP_REASONS = {
     "sleep": "the chip went to sleep and nothing can wake it",
     "breakpoint": "breakpoint reached",
     "watchpoint": "a watched data address was written",
-    "cycle limit": "the cycle limit was reached",
+    "cycle limit": "the time or cycle limit was reached",
 }
 
 
@@ -323,6 +323,9 @@ class StepNarrator:
                      f"vector at {hexword(cpu.pc)}.")
             return
         changes = self.changes(before, cpu)
+        if cpu.idle_skipped:
+            changes.append(f"waited {cpu.idle_skipped} cycles for an interrupt")
+            cpu.idle_skipped = 0
         if cpu.pc != (addr + size) % len(cpu.flash):
             changes.append(f"jumped to {target_text(cpu.pc, self.labels)}")
         if cpu.halted:

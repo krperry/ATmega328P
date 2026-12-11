@@ -10,6 +10,8 @@ An emulator, assembler, disassembler and debugger for the ATmega328P, the
 ```
 python -m atmega328p run examples/hello.asm               # serial output
 python -m atmega328p run examples/echo.asm --input "hi.\n"
+python -m atmega328p run examples/blink.asm --pins --time 3
+python -m atmega328p run examples/counter.asm             # timer + sleep
 python -m atmega328p run examples/hello.asm --trace       # each step
 python -m atmega328p debug examples/hello.asm             # debugger
 python -m atmega328p asm examples/hello.asm -l            # .hex + listing
@@ -34,7 +36,8 @@ Run options:
 | `--pins` | report every change on an output pin, with its time |
 | `--eeprom FILE` | load EEPROM from FILE if it exists and save it afterwards (`.eep`/`.hex` for Intel HEX, otherwise raw bytes) |
 | `--debug-console` | also print bytes written to GPIOR0 (an emulator feature; a real chip just stores them) |
-| `--max-cycles N` | stop after N cycles (default 100 million) |
+| `--time SECONDS` | stop after this much chip time |
+| `--max-cycles N` | stop after N cycles (default 100 million, 6.25 s) |
 | `--clock HZ` | clock used for timing reports (default 16 MHz) |
 | `-t`, `--trace` | print every instruction to stderr |
 | `-q`, `--quiet` | skip the final register and memory dump |
@@ -42,7 +45,7 @@ Run options:
 
 Whatever the program sends on the serial port is printed. When the
 program stops, the summary also reports the baud rate it used, its
-output pins and any EEPROM writes.
+output pins, any PWM outputs and any EEPROM writes.
 
 The AVR has no HALT instruction. The emulator stops on `BREAK`, on a
 jump to itself (`done: rjmp done`) when no interrupt could ever leave the
@@ -60,14 +63,23 @@ loop, and on `SLEEP` when nothing could wake the chip.
   RXC0 flags and their interrupts.
 - **EEPROM:** reads, and timed writes (3.4 ms) with the EEMPE/EEPE
   sequence, the three programming modes and the EE_READY interrupt.
+- **Timers 0, 1 and 2:** every waveform mode (normal, CTC, fast PWM,
+  phase-correct PWM) with all TOP choices, both prescalers and their
+  GTCCR resets, overflow and compare interrupts, Timer 1's 16-bit
+  registers through TEMP, and the output-compare pins: toggle, set or
+  clear on a match (reported as pin changes), and PWM duty and
+  frequency. Not modelled: external clock inputs, input capture, Timer
+  2's 32 kHz crystal mode, and OCR double-buffering in PWM modes.
 - **Interrupts:** the vector table, priorities, the 4-cycle response,
   one instruction after `SEI` and after `RETI` before the next
   interrupt, and `SLEEP` waking on an interrupt.
 
 Peripherals are event-driven: the emulator jumps straight to the next
 event (a byte finishing, an EEPROM write completing) instead of
-ticking every cycle, so sleeping and waiting programs run fast. It
-manages about a million instructions a second.
+ticking every cycle. A program waiting in `SLEEP` or in a jump to
+itself skips straight to the next event, so a program that blinks an
+LED from a timer interrupt runs many seconds of chip time in a fraction
+of a second. Busy code runs at about a million instructions a second.
 
 ## Accessible output
 
@@ -135,7 +147,9 @@ registers, `m [addr] [n]` data memory, `io [all]` I/O registers,
 `e [addr] [n]` EEPROM, `u [addr] [n]` disassemble, `reset`, `q` quit.
 
 Board-level commands: `pin` shows the ports, `pin PD2 1` drives an
-input (`0`, `1` or `float`), and `send text` queues serial input.
+input (`0`, `1` or `float`), `send text` queues serial input, `irq`
+lists interrupts that are enabled or flagged, and `timers` describes
+the running timers and PWM outputs.
 
 ## Running on real hardware
 
@@ -147,7 +161,9 @@ python -m atmega328p asm examples/hello.asm --target uno
 avrdude -p m328p -c arduino -P COM3 -b 115200 -U flash:w:examples/hello.hex
 ```
 
-Then open a serial monitor at 9600 baud. Things to know:
+Then open a serial monitor at 9600 baud. `examples/blink.asm` is a good
+first program: it needs no extra parts and blinks the Uno's own LED.
+Things to know:
 
 - The Uno's bootloader takes the top 512 bytes of flash, so a program
   must end below byte address 0x7E00. `asm --target uno` checks this.

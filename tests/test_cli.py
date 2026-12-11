@@ -152,6 +152,30 @@ class SerialAndPins(unittest.TestCase):
             self.assertEqual(out, "run 2, word 'avr'\n")
 
 
+class TimerExamples(unittest.TestCase):
+    def test_blink_time_limit(self):
+        _, out, err = run_cli("run", str(EXAMPLES / "blink.asm"), "--pins", "--time", "1.2")
+        self.assertEqual([ln.split("]")[0].strip("[ s") for ln in out.splitlines()],
+                         ["0.000000", "0.500000", "1.000000"])
+        self.assertIn("stopped: cycle limit", err)
+
+    def test_counter(self):
+        _, out, _ = run_cli("run", str(EXAMPLES / "counter.asm"), "-q")
+        self.assertEqual(out, "1 s\n2 s\n3 s\n4 s\n5 s\n")
+
+    def test_pwm_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.asm"
+            path.write_text("sbi DDRD, 6\nldi r16, 127\nout OCR0A, r16\n"
+                            "ldi r16, (1<<COM0A1)|(1<<WGM01)|(1<<WGM00)\nout TCCR0A, r16\n"
+                            "ldi r16, 1\nout TCCR0B, r16\nbreak\n")
+            _, _, err = run_cli("run", str(path))
+            self.assertIn("pwm: PD6 (OC0A) 50.0% at 62500 Hz", err)
+            _, _, err = run_cli("-a", "run", str(path))
+            self.assertIn("Pin PD6 carries PWM from OC0A: high 50.0 percent of the "
+                          "time at 62500 hertz.", err)
+
+
 class Debugger(unittest.TestCase):
     def test_session(self):
         script = "\n".join([
@@ -186,6 +210,17 @@ class Debugger(unittest.TestCase):
         self.assertIn("port D: pins=04", out)
         self.assertIn("queued 4 bytes", out)
         self.assertIn("HI.", out)
+
+    def test_irq_and_timers(self):
+        _, out, _ = run_cli("debug", str(EXAMPLES / "blink.asm"),
+                            stdin="b idle\nc\nirq\ntimers\nq\n")
+        self.assertIn("I=1", out)
+        self.assertIn("11 TIMER1_COMPA   enabled", out)
+        self.assertIn("Timer 1: CTC, clk/256", out)
+        _, out, _ = run_cli("-a", "debug", str(EXAMPLES / "blink.asm"),
+                            stdin="b idle\nc\nirq\ntimers\nq\n")
+        self.assertIn("TIMER1_COMPA, vector 11 at word hex 0016: enabled, flag clear.", out)
+        self.assertIn("Timer 1 is running in CTC mode at clock divided by 256.", out)
 
     def test_accessible_session(self):
         _, out, _ = run_cli("-a", "debug", str(EXAMPLES / "hello_debug.asm"),

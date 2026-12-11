@@ -39,6 +39,8 @@ class GPIO(Peripheral):
 
     def __init__(self):
         self.inputs: dict[tuple[str, int], int] = {}
+        # Levels forced by a peripheral (a timer's output-compare pin).
+        self.overrides: dict[tuple[str, int], int] = {}
         # Called as (port, bit, level, cpu) when an output pin changes level.
         self.on_output: Optional[Callable] = None
 
@@ -56,6 +58,7 @@ class GPIO(Peripheral):
             self.hook(R[name], write=self.enable_write(R[name]))
 
     def reset(self) -> None:
+        self.overrides.clear()
         self._levels = {p: self.pins(p) for p in PORTS}
         self._outputs = {p: 0 for p in PORTS}
 
@@ -64,7 +67,8 @@ class GPIO(Peripheral):
         pin, ddr, prt, _ = PORTS[port]
         d = self.data
         if d[ddr] >> bit & 1:
-            return d[prt] >> bit & 1
+            forced = self.overrides.get((port, bit))
+            return forced if forced is not None else d[prt] >> bit & 1
         if (port, bit) in self.inputs:
             return self.inputs[(port, bit)]
         pull = d[prt] >> bit & 1 and not d[R["MCUCR"]] & MCUCR_PUD
@@ -87,6 +91,17 @@ class GPIO(Peripheral):
     def _toggle(self, port: str, bits: int) -> None:
         prt = PORTS[port][2]
         self.data[prt] ^= bits
+        self._update()
+
+    def set_override(self, port: str, bit: int, level: Optional[int]) -> None:
+        """Let a peripheral drive an output pin (None hands it back to PORTx)."""
+        if level is None:
+            if self.overrides.pop((port, bit), None) is None:
+                return
+        elif self.overrides.get((port, bit)) == level:
+            return
+        else:
+            self.overrides[(port, bit)] = level
         self._update()
 
     def set_input(self, port: str, bit: int, level: Optional[int]) -> None:

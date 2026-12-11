@@ -351,6 +351,7 @@ def board_lines(board: Board, acc: bool) -> list[str]:
                 f"P{p}{b} {'high' if v else 'low'}" for p, b, v in outs) + ".")
         else:
             lines.append("outputs: " + " ".join(f"P{p}{b}={v}" for p, b, v in outs))
+    lines += board.pwm_lines(acc)
     if board.eeprom.writes:
         lines.append(f"{board.eeprom.writes} EEPROM writes." if acc
                      else f"eeprom: {board.eeprom.writes} writes")
@@ -368,6 +369,7 @@ DEBUG_HELP = """commands:
   u [addr] [n]   disassemble            reset         reset the CPU
   pin [Pxn [0|1|float]]  show pins, or drive an input pin
   send <text>    queue serial input (\\n for newline)
+  irq            interrupts enabled or pending   timers  running timers
   q              quit
 Addresses are hex. Code addresses are word addresses."""
 
@@ -389,6 +391,8 @@ DEBUG_HELP_ACCESSIBLE = [
     "pin: describe the ports. pin followed by a name such as PD2: describe "
     "that pin. Add 0, 1 or float to drive it as an input.",
     "send followed by text: queue serial input. Write backslash n for a new line.",
+    "irq: describe interrupts that are enabled or have their flag set.",
+    "timers: describe running timers and PWM outputs.",
     "q: quit.",
 ]
 
@@ -588,6 +592,30 @@ class Debugger:
             else:
                 print(f"P{port}{bit}: {kind} {level}")
             return True
+        if cmd == "irq":
+            rows = board.interrupts()
+            active = [r for r in rows if r[2] or r[3]]
+            if self.acc:
+                say(f"Interrupts are {'enabled' if self.cpu.sreg & 0x80 else 'disabled'} "
+                    "globally.")
+                if not active:
+                    say("No interrupt is enabled or flagged.")
+                for vec, name, en, flag in active:
+                    say(f"{name}, vector {vec} at {describe.hexword(2 * vec)}: "
+                        f"{'enabled' if en else 'not enabled'}, "
+                        f"{'flag set' if flag else 'flag clear'}.")
+            else:
+                print(f"I={1 if self.cpu.sreg & 0x80 else 0}")
+                for vec, name, en, flag in active:
+                    print(f"  {vec:2d} {name:<14} {'enabled' if en else '-------'} "
+                          f"{'FLAG' if flag else ''}")
+                if not active:
+                    print("  (none enabled or flagged)")
+            return True
+        if cmd == "timers":
+            say(board.timer_lines(self.acc))
+            say(board.pwm_lines(self.acc))
+            return True
         if cmd == "send":
             text = " ".join(rest).encode("latin-1").decode("unicode_escape")
             board.usart.feed(text.encode("latin-1"))
@@ -738,6 +766,8 @@ def main(argv=None) -> int:
         p.add_argument("program")
         p.add_argument("--max-cycles", type=int, default=100_000_000,
                        help="stop after this many cycles (default 100 million)")
+        p.add_argument("--time", type=float, metavar="SECONDS",
+                       help="stop after this much chip time (sets --max-cycles)")
         p.add_argument("--clock", type=int, default=CLOCK_HZ,
                        help="clock in hertz, for timing reports (default 16000000)")
         p.add_argument("--debug-console", action="store_true",
@@ -761,6 +791,8 @@ def main(argv=None) -> int:
         p.set_defaults(func=func)
 
     args = ap.parse_args(argv)
+    if getattr(args, "time", None):
+        args.max_cycles = int(args.time * args.clock)
     try:
         return args.func(args)
     except (AsmError, CPUError, HexError, OSError) as e:

@@ -96,6 +96,9 @@ class ATmega328P:
         self._irq_delay = 0
         self.last_irq: Optional[int] = None
         self._next_event = NEVER
+        self._limit = NEVER
+        self._idle = False
+        self.idle_skipped = 0
         self._pending: Optional[int] = None
         self._pending_dev = None
         for dev in self.devices:
@@ -272,6 +275,7 @@ class ATmega328P:
             self._advance(4)                # wake-up delay from idle sleep
         dev.ack_irq(vector)
         self.update_irq()
+        self.reschedule()
         self.push_pc(self.pc)
         self.data[SREG] &= ~I & 0xFF
         self.pc = 2 * vector
@@ -302,8 +306,28 @@ class ATmega328P:
         if entry is None:
             entry = self._decode(word, pc)
         self.pc = (pc + 1) % FLASH_WORDS
-        self.cycles += entry[0](*entry[1])
+        cycles = entry[0](*entry[1])
+        self.cycles += cycles
         self.instructions += 1
+        if self.cycles >= self._next_event:
+            self._events()
+        if self._idle:
+            self._skip_idle(cycles)
+
+    def _skip_idle(self, loop_cycles: int) -> None:
+        """The program is spinning in a jump to itself.  Skip whole turns
+        of the loop up to the next event."""
+        self._idle = False
+        self.idle_skipped = 0
+        if self._pending is not None and self.data[SREG] & I:
+            return
+        target = min(self._next_event, self._limit)
+        if target == NEVER or target <= self.cycles:
+            return
+        turns = -(-(target - self.cycles) // loop_cycles)
+        self.cycles += turns * loop_cycles
+        self.instructions += turns
+        self.idle_skipped = turns * loop_cycles
         if self.cycles >= self._next_event:
             self._events()
 
@@ -334,6 +358,13 @@ class ATmega328P:
         start = self.cycles
         first = True
         step = self.step
+        self._limit = start + max_cycles
+        try:
+            return self._run_loop(start, max_cycles, breakpoints, trace, step, first)
+        finally:
+            self._limit = NEVER
+
+    def _run_loop(self, start, max_cycles, breakpoints, trace, step, first) -> str:
         while not self.halted:
             if not first and self.pc in breakpoints and not self.sleeping:
                 return "breakpoint"
@@ -813,8 +844,13 @@ class ATmega328P:
     # flow
     def _jump(self, target: int) -> None:
         target %= FLASH_WORDS
-        if target == self._at and not self.irq_possible():
-            self._halt("halted")
+        if target == self._at:
+            # Waiting: for an interrupt, or while hardware carries on (a
+            # timer toggling a pin, a byte going out).  Nothing coming: stop.
+            if self.irq_possible() or self._next_event != NEVER:
+                self._idle = True
+            else:
+                self._halt("halted")
         self.pc = target
 
     def op_brbs(self, s, k):
