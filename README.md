@@ -41,6 +41,7 @@ Run options:
 | `--input-file FILE` | serial input from a file |
 | `--pin PD2=0` | drive an input pin (repeatable; `--pin PD2` means high) |
 | `--pins` | report every change on an output pin, with its time |
+| `--adc A0=2.5` | voltage on an analog input, A0 to A7 (repeatable) |
 | `--eeprom FILE` | load EEPROM from FILE if it exists and save it afterwards (`.eep`/`.hex` for Intel HEX, otherwise raw bytes) |
 | `--debug-console` | also print bytes written to GPIOR0 (an emulator feature; a real chip just stores them) |
 | `--time SECONDS` | stop after this much chip time |
@@ -77,6 +78,19 @@ loop, and on `SLEEP` when nothing could wake the chip.
   clear on a match (reported as pin changes), and PWM duty and
   frequency. Not modelled: external clock inputs, input capture, Timer
   2's 32 kHz crystal mode, and OCR double-buffering in PWM modes.
+- **Watchdog:** interrupt, reset, and interrupt-then-reset modes, all
+  ten time-outs from 16 ms to 8 s, `WDR`, the timed sequence for
+  turning it off or changing the time-out, and WDRF in MCUSR, which
+  keeps it running after a watchdog reset until the program clears it.
+  A watchdog reset restarts the program and keeps the clock going; it
+  is reported with its time. MCUSR reads 0 after power-on, as it does
+  for a sketch on an Uno, whose bootloader clears it.
+- **ADC:** 10-bit conversions with the right timing (25 ADC clocks for
+  the first, 13 after), all three references, left adjust, the
+  temperature sensor, bandgap and ground channels, the ADCL/ADCH lock,
+  free running mode and the ADC interrupt. Input voltages come from
+  `--adc` or the debugger's `adc` command. Not modelled: auto trigger
+  from sources other than free running, and the analog comparator.
 - **Interrupts:** the vector table, priorities, the 4-cycle response,
   one instruction after `SEI` and after `RETI` before the next
   interrupt, and `SLEEP` waking on an interrupt.
@@ -155,8 +169,9 @@ registers, `m [addr] [n]` data memory, `io [all]` I/O registers,
 
 Board-level commands: `pin` shows the ports, `pin PD2 1` drives an
 input (`0`, `1` or `float`), `send text` queues serial input, `irq`
-lists interrupts that are enabled or flagged, and `timers` describes
-the running timers and PWM outputs.
+lists interrupts that are enabled or flagged, `timers` describes the
+running timers, PWM outputs and the watchdog, and `adc` describes the
+ADC; `adc A0 2.5` sets an analog input.
 
 ## Running on real hardware
 

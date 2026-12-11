@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .cpu import ATmega328P
-from .peripherals import EEPROM, GPIO, USART, Timers
+from .peripherals import ADC, EEPROM, GPIO, USART, Timers, Watchdog
 from .registers import CLOCK_HZ, VECTORS
 
 
@@ -17,7 +17,10 @@ class Board:
         self.eeprom = EEPROM()
         self.timers = Timers()
         self.timers.set_gpio(self.gpio)
-        for dev in (self.gpio, self.usart, self.eeprom, self.timers):
+        self.watchdog = Watchdog()
+        self.adc = ADC()
+        for dev in (self.gpio, self.usart, self.eeprom, self.timers,
+                    self.watchdog, self.adc):
             self.cpu.attach(dev)
 
     def load_hex(self, text: str) -> None:
@@ -30,7 +33,7 @@ class Board:
         """(vector, name, enabled, flag set) for every interrupt source."""
         d = self.cpu.data
         out = []
-        devices = [self.gpio, self.usart, *self.timers.all]
+        devices = [self.gpio, self.usart, *self.timers.all, self.watchdog, self.adc]
         for dev in devices:
             for src in dev.sources:
                 out.append((src.vector, VECTORS[src.vector][0],
@@ -69,3 +72,30 @@ class Board:
                 else:
                     lines.append(f"pwm: P{port}{bit} ({name}) {duty * 100:.1f}% at {freq:g} Hz")
         return lines
+
+    def watchdog_lines(self, accessible: bool) -> list[str]:
+        w = self.watchdog
+        if not w.running():
+            return ["The watchdog is stopped."] if accessible else ["watchdog: stopped"]
+        ms = w.period_seconds() * 1000
+        if accessible:
+            return [f"The watchdog is in {w.mode()} mode, timing out every {ms:g} "
+                    "milliseconds unless the program runs wdr."]
+        return [f"watchdog: {w.mode()}, {ms:g} ms"]
+
+    def adc_lines(self, accessible: bool) -> list[str]:
+        a = self.adc
+        d = self.cpu.data
+        on = bool(d[0x7A] & 0x80)
+        ch = d[0x7C] & 0x0F
+        name = {8: "the temperature sensor", 14: "the 1.1 volt bandgap",
+                15: "ground"}.get(ch, f"channel {ch}")
+        inputs = [f"A{i} {v:g} V" for i, v in enumerate(a.volts) if v]
+        if accessible:
+            lines = [f"The ADC is {'on' if on else 'off'}, reading {name} against "
+                     f"{a.reference():g} volts. It has made {a.conversions} conversions."]
+            lines.append("Inputs: " + ", ".join(inputs) + "." if inputs
+                         else "All ADC inputs are at 0 volts.")
+            return lines
+        return [f"adc: {'on' if on else 'off'}, mux {ch}, ref {a.reference():g} V, "
+                f"{a.conversions} conversions; inputs: {' '.join(inputs) or 'all 0 V'}"]

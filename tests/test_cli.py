@@ -199,6 +199,28 @@ class TimerExamples(unittest.TestCase):
                           "time at 62500 hertz.", err)
 
 
+class AnalogAndWatchdog(unittest.TestCase):
+    def test_analog_example(self):
+        code, out, err = run_cli("run", str(EXAMPLES / "analog.asm"), "--adc", "A0=2.5",
+                                 "-q")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "A0 = 512\r\n")
+
+    def test_bad_adc_option(self):
+        code, out, err = run_cli("run", str(EXAMPLES / "analog.asm"), "--adc", "A9=1")
+        self.assertEqual(code, 1)
+        self.assertIn("ADC channel must be 0 to 7", err)
+
+    def test_watchdog_reset_is_announced(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "wd.asm"
+            src.write_text("ldi r17, 8\nsts WDTCSR, r17\nidle: rjmp idle\n")
+            code, out, err = run_cli("-a", "run", str(src), "--time", "0.02")
+        self.assertIn("The chip was reset by the watchdog at 0.016000 seconds.", out)
+        self.assertIn("The watchdog reset the chip once.", err)
+
+
 class Debugger(unittest.TestCase):
     def test_session(self):
         script = "\n".join([

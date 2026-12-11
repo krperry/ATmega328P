@@ -157,6 +157,21 @@ def pin_event_text(port: str, bit: int, level: int, cpu, accessible: bool) -> st
     return f"[{cpu.elapsed:12.6f} s] P{port}{bit}{note} -> {'high' if level else 'low'}"
 
 
+def parse_adc(spec: str) -> tuple[int, float]:
+    """'A0=2.5', '0=2.5' or 'ADC0=2.5' -> (0, 2.5)."""
+    name, sep, volts = spec.partition("=")
+    if not sep:
+        raise ValueError(f"expected CHANNEL=VOLTS, such as A0=2.5, not {spec!r}")
+    name = name.strip().upper().removeprefix("ADC").removeprefix("A")
+    try:
+        channel, value = int(name), float(volts)
+    except ValueError:
+        raise ValueError(f"expected CHANNEL=VOLTS, such as A0=2.5, not {spec!r}") from None
+    if not 0 <= channel < 8:
+        raise ValueError("ADC channel must be 0 to 7")
+    return channel, value
+
+
 def make_board(loaded: Loaded, args) -> tuple[Board, Console]:
     board = Board(clock_hz=getattr(args, "clock", CLOCK_HZ))
     cpu = board.cpu
@@ -176,6 +191,11 @@ def make_board(loaded: Loaded, args) -> tuple[Board, Console]:
     if getattr(args, "pins", False):
         board.gpio.on_output = lambda port, bit, level, c: console.message(
             pin_event_text(port, bit, level, c, acc))
+    for spec in getattr(args, "adc", None) or []:
+        board.adc.set_voltage(*parse_adc(spec))
+    cpu.on_reset = lambda cause, c: console.message(
+        f"The chip was reset by the {cause} at {c.elapsed:.6f} seconds." if acc
+        else f"[{c.elapsed:12.6f} s] {cause} reset")
     for spec in getattr(args, "pin", None) or []:
         name, _, value = spec.partition("=")
         port, bit = parse_pin(name)
@@ -374,6 +394,15 @@ def board_lines(board: Board, acc: bool) -> list[str]:
         else:
             lines.append("outputs: " + " ".join(f"P{p}{b}={v}" for p, b, v in outs))
     lines += board.pwm_lines(acc)
+    resets = board.cpu.resets
+    if resets:
+        times = "once" if len(resets) == 1 else f"{len(resets)} times"
+        lines.append(f"The watchdog reset the chip {times}." if acc
+                     else f"resets: {len(resets)} by the watchdog")
+    if board.adc.conversions:
+        n = board.adc.conversions
+        lines.append(f"{n} ADC conversion{'s' if n != 1 else ''}." if acc
+                     else f"adc: {board.adc.conversions} conversions")
     if board.eeprom.writes:
         lines.append(f"{board.eeprom.writes} EEPROM writes." if acc
                      else f"eeprom: {board.eeprom.writes} writes")
@@ -391,7 +420,8 @@ DEBUG_HELP = """commands:
   u [addr] [n]   disassemble            reset         reset the CPU
   pin [Pxn [0|1|float]]  show pins, or drive an input pin
   send <text>    queue serial input (\\n for newline)
-  irq            interrupts enabled or pending   timers  running timers
+  irq            interrupts enabled or pending   timers  timers and watchdog
+  adc [A0 2.5]   show the ADC, or set an analog input voltage
   q              quit
 Addresses are hex. Code addresses are word addresses."""
 
@@ -414,7 +444,9 @@ DEBUG_HELP_ACCESSIBLE = [
     "that pin. Add 0, 1 or float to drive it as an input.",
     "send followed by text: queue serial input. Write backslash n for a new line.",
     "irq: describe interrupts that are enabled or have their flag set.",
-    "timers: describe running timers and PWM outputs.",
+    "timers: describe running timers, PWM outputs and the watchdog.",
+    "adc: describe the ADC. adc followed by a channel and volts, such as "
+    "adc A0 2.5, sets an analog input.",
     "q: quit.",
 ]
 
@@ -611,7 +643,7 @@ class Debugger:
             level = board.gpio.level(port, bit)
             kind = "output" if board.gpio.is_output(port, bit) else "input"
             if self.acc:
-                say(f"Pin {describe.pin_text(port, bit)}, is an {kind}, "
+                say(f"Pin {describe.pin_text(port, bit)} is an {kind}, "
                     f"{'high' if level else 'low'}.")
             else:
                 print(f"P{port}{bit}: {kind} {level}")
@@ -639,6 +671,13 @@ class Debugger:
         if cmd == "timers":
             say(board.timer_lines(self.acc))
             say(board.pwm_lines(self.acc))
+            say(board.watchdog_lines(self.acc))
+            return True
+        if cmd == "adc":
+            if rest:
+                spec = rest[0] if "=" in rest[0] else "=".join(rest[:2])
+                board.adc.set_voltage(*parse_adc(spec))
+            say(board.adc_lines(self.acc))
             return True
         if cmd == "send":
             text = " ".join(rest).encode("latin-1").decode("unicode_escape")
@@ -802,6 +841,8 @@ def main(argv=None) -> int:
         p.add_argument("--input-file", metavar="FILE", help="serial input from a file")
         p.add_argument("--pin", action="append", metavar="PIN=LEVEL",
                        help="drive an input pin, such as PD2=0 (repeatable)")
+        p.add_argument("--adc", action="append", metavar="CH=VOLTS",
+                       help="voltage on an analog input, such as A0=2.5 (repeatable)")
         p.add_argument("--pins", action="store_true",
                        help="report every change on an output pin")
         p.add_argument("--eeprom", metavar="FILE",
@@ -819,6 +860,6 @@ def main(argv=None) -> int:
         args.max_cycles = int(args.time * args.clock)
     try:
         return args.func(args)
-    except (AsmError, CPUError, HexError, OSError) as e:
+    except (AsmError, CPUError, HexError, OSError, ValueError) as e:
         print(f"Error: {e}" if is_accessible(args) else f"error: {e}", file=sys.stderr)
         return 1

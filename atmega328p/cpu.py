@@ -31,6 +31,7 @@ SPL = 0x5D
 SPH = 0x5E
 GPIOR0 = REGISTERS["GPIOR0"][0]
 SMCR = REGISTERS["SMCR"][0]
+MCUSR = REGISTERS["MCUSR"][0]
 
 C, Z, N, V, S, H, T, I = (1 << i for i in range(8))
 ERASED = 0xFFFF
@@ -78,17 +79,27 @@ class ATmega328P:
         # Phase 1 debug console: bytes written to GPIOR0 are passed here.
         # On a real chip GPIOR0 is just a spare register.
         self.on_debug_write: Optional[Callable[[int], None]] = None
+        # Called as on_reset(cause, cpu) after a reset while running.
+        self.on_reset: Optional[Callable[[str, "ATmega328P"], None]] = None
         self._exec = self._build_exec_table()
         self._dcache: dict[int, tuple] = {}
         self.reset()
 
     # ------------------------------------------------------------------ state
-    def reset(self) -> None:
+    def reset(self, keep_time: bool = False, mcusr: int = 0) -> None:
+        """Power-on reset, or with ``keep_time`` a reset while running
+        (the watchdog), which leaves the clock and counts going and sets
+        the cause bits ``mcusr`` in MCUSR.  Flash and EEPROM are kept."""
+        cause = (self.data[MCUSR] | mcusr) if keep_time else mcusr
         self.data[:] = bytes(DATA_SIZE)
+        self.data[MCUSR] = cause
         self.pc = 0
         self.sp = RAMEND
-        self.cycles = 0
-        self.instructions = 0
+        if not keep_time:
+            self.cycles = 0
+            self.instructions = 0
+            self.resets = []
+        self._reset_request = None
         self._at = 0
         self.halted = False
         self.stop_reason: Optional[str] = None
@@ -282,6 +293,21 @@ class ATmega328P:
         self.last_irq = vector
         self._advance(4)
 
+    def request_reset(self, mcusr: int, cause: str) -> None:
+        """A device asks for a chip reset; it happens before the next step."""
+        self._reset_request = (mcusr, cause)
+
+    def _do_reset(self) -> None:
+        mcusr, cause = self._reset_request
+        self.resets.append((cause, self.cycles))
+        self.reset(keep_time=True, mcusr=mcusr)
+        if self.on_reset:
+            self.on_reset(cause, self)
+
+    def reset_possible(self) -> bool:
+        """Could a device still reset the chip (the watchdog)?"""
+        return any(getattr(d, "can_reset", lambda: False)() for d in self.devices)
+
     def _advance(self, cycles: int) -> None:
         self.cycles += cycles
         if self.cycles >= self._next_event:
@@ -291,6 +317,9 @@ class ATmega328P:
     def step(self) -> None:
         """Execute one instruction, or take one interrupt."""
         if self.halted:
+            return
+        if self._reset_request:
+            self._do_reset()
             return
         if self._irq_delay:
             self._irq_delay -= 1
@@ -344,7 +373,7 @@ class ATmega328P:
 
     def _sleep_until_event(self) -> None:
         """Skip time while asleep, straight to the next device event."""
-        if not self.irq_possible():
+        if not self.irq_possible() and not self.reset_possible():
             self._halt("sleep")
             return
         if self._next_event == NEVER:
@@ -906,7 +935,7 @@ class ATmega328P:
     # MCU control
     def op_sleep(self):
         if self.data[SMCR] & 1:             # SE: sleep enabled
-            if not self.irq_possible():
+            if not self.irq_possible() and not self.reset_possible():
                 self._halt("sleep")
             else:
                 self.sleeping = True

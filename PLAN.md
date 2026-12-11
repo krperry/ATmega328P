@@ -286,6 +286,11 @@ Each phase ends with passing tests and a short README update.
   per-instruction `tick()` for timers when nothing is enabled.
 - Optional `SPM` and a bootloader section.
 
+Done: the EEPROM backing file, PWM, pin-change and external interrupts
+and the speed work went in with Phases 2 and 3; the watchdog and the
+ADC with Phase 6. `SPM` is left out: it only matters for bootloaders,
+and `spm` runs as a 1-cycle no-op.
+
 ## Testing strategy
 
 - **Unit tests** per instruction and per peripheral, run with
