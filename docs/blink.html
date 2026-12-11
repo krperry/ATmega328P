@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blinking the LED with a Timer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#what">Skip to the lesson</a>
+
+<h1>Lesson 3: Blinking the LED with a Timer</h1>
+
+<p>Blinking an LED is the hello world of the hardware world. The Uno
+has an LED on pin PB5, and this program turns it on for half a second,
+off for half a second, forever. The obvious way would be a loop that
+counts to waste time. This program does something better: it hands the
+timing to one of the chip's hardware timers, which taps the processor
+with an interrupt every half second. The main program does nothing at
+all. In this lesson you will walk through
+<code>examples/blink.asm</code> one line at a time.</p>
+
+<p>Topics covered in this lesson</p>
+<ul>
+<li>The interrupt vector table, and placing code with
+<code>.org</code></li>
+<li>Making a pin an output with <code>sbi</code></li>
+<li>How Timer 1 counts, and the prescaler</li>
+<li>CTC mode: clear timer on compare match</li>
+<li>Writing a 16-bit timer register through the TEMP register</li>
+<li>Enabling an interrupt, and the global interrupt flag</li>
+<li>Toggling a pin by writing to PINB</li>
+<li>Returning from an interrupt with <code>reti</code></li>
+</ul>
+
+<h2 id="what">What the Program Does</h2>
+
+<p>Run it for two seconds of chip time, with pin reports on:</p>
+
+<pre><code>python -m atmega328p run examples/blink.asm --pins --time 2 --accessible</code></pre>
+
+<p>You will hear:</p>
+
+<pre><code>Pin PB5, the Uno's LED, Arduino pin 13, went low at 0.000000 seconds.
+Pin PB5, the Uno's LED, Arduino pin 13, went high at 0.500000 seconds.
+Pin PB5, the Uno's LED, Arduino pin 13, went low at 1.000000 seconds.
+Pin PB5, the Uno's LED, Arduino pin 13, went high at 1.500000 seconds.
+Stopped: the time or cycle limit was reached.</code></pre>
+
+<p>The first line is the pin becoming an output, driving low. After
+that the LED changes exactly every half second. Two seconds of chip
+time, 32 million cycles, take the emulator well under a second, because
+it skips over the idle loop instead of running every turn of it. It
+still counts those turns, which is why it reports nearly 16 million
+instructions.</p>
+
+<p>Without <code>--time</code> the program would run forever, like the
+real thing. Press Control plus C to stop it.</p>
+
+<h2 id="timer">How Timer 1 Counts</h2>
+
+<p>Timer 1 is a 16-bit counter, TCNT1, that goes up by one on every
+tick of its clock. Its clock comes from the chip's 16 MHz clock through
+a prescaler, a divider you choose: 1, 8, 64, 256 or 1024. With a
+prescaler of 256, the timer ticks 16,000,000 divided by 256 times a
+second, which is 62,500 times.</p>
+
+<p>Half a second is therefore 31,250 ticks. In CTC mode, short for
+clear timer on compare match, the timer compares its count with the
+register OCR1A after every tick. When they match, it sets a flag, and
+on the next tick it goes back to 0. So with OCR1A set to 31,249, the
+timer counts 0, 1, 2 and so on up to 31,249, which is 31,250 ticks, and
+starts again. Every time it matches, it can raise an interrupt: the
+TIMER1_COMPA interrupt, compare match A.</p>
+
+<h2 id="source">The Whole Program</h2>
+
+<p>Here is the listing, without the comments. Notice the gap between
+word 0000 and word 0016: that space is the interrupt vector table.</p>
+
+<pre tabindex="0"><code>0000  C016            rjmp  reset
+                      .org  OC1Aaddr
+0016  C013            rjmp  toggle
+0017  E008    reset:  ldi   r16, high(RAMEND)
+0018  BF0E            out   SPH, r16
+0019  EF0F            ldi   r16, low(RAMEND)
+001A  BF0D            out   SPL, r16
+001B  9A25            sbi   DDRB, DDB5
+001C  E70A            ldi   r16, high(TICKS - 1)
+001D  9300 0089       sts   OCR1AH, r16
+001F  E101            ldi   r16, low(TICKS - 1)
+0020  9300 0088       sts   OCR1AL, r16
+0022  E00C            ldi   r16, (1 &lt;&lt; WGM12) | (1 &lt;&lt; CS12)
+0023  9300 0081       sts   TCCR1B, r16
+0025  E002            ldi   r16, (1 &lt;&lt; OCIE1A)
+0026  9300 006F       sts   TIMSK1, r16
+0028  9478            sei
+0029  CFFF    idle:   rjmp  idle
+002A  9A1D    toggle: sbi   PINB, PINB5
+002B  9518            reti</code></pre>
+
+<p>To get the same listing yourself, type:</p>
+
+<pre><code>python -m atmega328p asm examples/blink.asm --listing --accessible</code></pre>
+
+<h2 id="constants">Before the Code: Constants</h2>
+
+<pre><code>.equ    F_CPU    = 16000000
+.equ    PRESCALE = 256
+.equ    TICKS    = F_CPU / PRESCALE / 2</code></pre>
+
+<p>TICKS works out the 31,250 timer ticks in half a second, so if you
+change the prescaler or the clock, the timing still comes out right.
+The program writes TICKS minus 1 to OCR1A, because the count starts
+from 0.</p>
+
+<h2 id="part1">Part 1: The Vector Table</h2>
+
+<h3 id="l0000">Word 0000: rjmp reset</h3>
+
+<p>Word: hex C016.</p>
+
+<p>Word 0 is the reset vector. This time the jump really matters: it
+leaps over the vector table to <code>reset</code> at word hex 0017. The
+offset is hex 16, which is 22: 0 plus 1 plus 22 is 23, hex 17.</p>
+
+<h3 id="org">.org OC1Aaddr</h3>
+
+<p>No words. <code>.org</code> sets the address where the next line
+goes. <code>OC1Aaddr</code> is the built-in name for the address of
+the Timer 1 compare match A vector: word hex 0016, decimal 22. It is
+the twelfth vector, counting the reset vector as the first, and each
+vector takes two words. The words in between are left empty.</p>
+
+<p>On the real chip, empty flash reads as hex FFFF. That is harmless
+here, because those interrupts are never enabled. The emulator stops
+with an error if a program ever runs empty flash, which catches the
+common mistake of enabling an interrupt that has no handler.</p>
+
+<h3 id="l0016">Word 0016: rjmp toggle</h3>
+
+<p>Word: hex C013.</p>
+
+<p>When the TIMER1_COMPA interrupt happens, the chip jumps here. A
+vector has room for two words, enough for a jump to the real
+routine, <code>toggle</code>, at word hex 002A.</p>
+
+<h2 id="part2">Part 2: Setting Up</h2>
+
+<h3 id="l0017">Words 0017 to 001A: setting up the stack</h3>
+
+<p>The same four lines as in Lesson 2: SP becomes hex 08FF. This time
+the stack really is used, because every interrupt pushes a return
+address.</p>
+
+<h3 id="l001B">Word 001B: sbi DDRB, DDB5</h3>
+
+<p>Word: hex 9A25.</p>
+
+<p>Set bit in I/O register: sets bit 5 of DDRB, making PB5 an output.
+PORTB bit 5 is still 0, so the pin drives low, and the LED is off. That
+is the "went low at 0 seconds" report. The word holds DDRB's I/O
+address, hex 04, and the bit number, 5. It takes 2 cycles.</p>
+
+<h3 id="l001C">Word 001C: ldi r16, high(TICKS - 1)</h3>
+
+<p>Word: hex E70A.</p>
+
+<p>TICKS minus 1 is 31,249, hex 7A11. The high byte, hex 7A, goes into
+r16.</p>
+
+<h3 id="l001D">Word 001D: sts OCR1AH, r16</h3>
+
+<p>Words: hex 9300, then hex 0089.</p>
+
+<p>OCR1A is a 16-bit register, but the processor can only move 8 bits
+at a time. If the timer looked at OCR1A between the two halves being
+written, it could compare against a value that is half old and half
+new. To stop that, the chip has a hidden TEMP register. Writing the
+high byte only puts it in TEMP. Writing the low byte then writes both
+bytes into OCR1A at the same instant.</p>
+
+<p>So the order matters: high byte first when writing, low byte first
+when reading. In trace mode the emulator says for this step: "the high
+byte is held in the TEMP register until the low byte is written".</p>
+
+<h3 id="l001F">Word 001F: ldi r16, low(TICKS - 1)</h3>
+
+<p>Word: hex E101. The low byte, hex 11.</p>
+
+<h3 id="l0020">Word 0020: sts OCR1AL, r16</h3>
+
+<p>Words: hex 9300, then hex 0088. OCR1A is now hex 7A11, 31,249.</p>
+
+<h3 id="l0022">Word 0022: ldi r16, (1 &lt;&lt; WGM12) | (1 &lt;&lt; CS12)</h3>
+
+<p>Word: hex E00C.</p>
+
+<p>Builds the value for the timer's control register TCCR1B from two
+bit names. WGM12 is bit 3 and picks CTC mode with OCR1A as the top.
+CS12 is bit 2 and picks the clock divided by 256. The vertical bar
+means OR: 8 OR 4 is 12, hex 0C.</p>
+
+<h3 id="l0023">Word 0023: sts TCCR1B, r16</h3>
+
+<p>Words: hex 9300, then hex 0081.</p>
+
+<p>The timer starts counting the moment its clock is selected, so this
+is the line that starts it.</p>
+
+<h3 id="l0025">Word 0025: ldi r16, (1 &lt;&lt; OCIE1A)</h3>
+
+<p>Word: hex E002. OCIE1A, output compare A interrupt enable, is bit
+1: the value is 2.</p>
+
+<h3 id="l0026">Word 0026: sts TIMSK1, r16</h3>
+
+<p>Words: hex 9300, then hex 006F.</p>
+
+<p>TIMSK1 is Timer 1's interrupt mask. Setting OCIE1A lets compare
+match A raise an interrupt. But nothing happens yet, because there is
+also a master switch.</p>
+
+<h3 id="l0028">Word 0028: sei</h3>
+
+<p>Word: hex 9478.</p>
+
+<p>Set the I flag in SREG, the global interrupt enable. It is the
+master switch for every interrupt. An interrupt only happens when both
+its own enable bit and the I flag are set.</p>
+
+<h2 id="part3">Part 3: Doing Nothing</h2>
+
+<h3 id="l0029">Word 0029: idle: rjmp idle</h3>
+
+<p>Word: hex CFFF.</p>
+
+<p>The same jump-to-itself as at the end of Lesson 2, but this time it
+is not the end. Interrupts are on, so the loop is waiting, not stuck.
+Every half second the timer interrupts it.</p>
+
+<p>The emulator knows that only an interrupt can get out of this loop,
+and it knows when the timer will next match, so it jumps the clock
+straight forward instead of running 4 million turns of the loop. In
+trace mode you will hear "waited 7999978 cycles for an interrupt": that
+is half a second, less the cycles the setup took.</p>
+
+<p>A real program could save power here with the <code>sleep</code>
+instruction instead. See <code>examples/counter.asm</code> for one that
+does.</p>
+
+<h2 id="part4">Part 4: The Interrupt</h2>
+
+<h3 id="irq">What the chip does when the timer matches</h3>
+
+<p>When the count reaches 31,249, the timer sets the flag OCF1A in
+TIFR1. Because both OCIE1A and the I flag are set, the chip takes the
+interrupt as soon as the current instruction finishes. It pushes the
+return address, word hex 0029, onto the stack, low byte first. It
+clears the I flag, so this routine cannot itself be interrupted. It
+clears OCF1A, the flag that caused the interrupt. And it jumps to the
+vector at word hex 0016. All of this takes 4 cycles.</p>
+
+<p>In trace mode this appears as a step of its own: "interrupt
+TIMER1_COMPA taken. The return address, word hex 0029, label idle, was
+pushed, interrupts were disabled, and the CPU jumped to the vector at
+word hex 0016."</p>
+
+<h3 id="l002A">Word 002A: toggle: sbi PINB, PINB5</h3>
+
+<p>Word: hex 9A1D.</p>
+
+<p>Writing a 1 to a bit of PINB flips the same bit of PORTB. So this
+one instruction turns the LED on if it was off, and off if it was on.
+Without this trick, the program would have to read PORTB, flip the bit
+with <code>eor</code>, and write it back, which also needs a spare
+register and must save SREG, because <code>eor</code> changes the
+flags. <code>sbi</code> changes no flags and no registers, so this
+routine needs no saving at all.</p>
+
+<h3 id="l002B">Word 002B: reti</h3>
+
+<p>Word: hex 9518.</p>
+
+<p>Return from interrupt: pops the return address, word hex 0029, sets
+the I flag again, and goes back to the idle loop. It takes 4 cycles.
+The chip always runs at least one instruction of the main program
+after <code>reti</code> before it takes another interrupt.</p>
+
+<h2 id="hardware">On a Real Uno</h2>
+
+<p>This program runs unchanged on an Arduino Uno. Assemble it with the
+Uno check, which makes sure it fits below the bootloader:</p>
+
+<pre><code>python -m atmega328p asm examples/blink.asm --target uno</code></pre>
+
+<p>That writes <code>examples/blink.hex</code>. Upload it with avrdude,
+putting your Uno's serial port in place of COM3:</p>
+
+<pre><code>avrdude -p m328p -c arduino -P COM3 -b 115200 -U flash:w:examples/blink.hex</code></pre>
+
+<p>The LED marked L on the board blinks once a second. Uploading
+replaces the sketch on the board, but not the bootloader, so you can
+go back to the Arduino software at any time.</p>
+
+<h2 id="experiment">Things to Try</h2>
+
+<ul>
+<li>Run it in the debugger with
+<code>python -m atmega328p debug examples/blink.asm -a</code>, set a
+breakpoint with <code>b toggle</code> and type <code>c</code> a few
+times. The <code>timers</code> command tells you what Timer 1 is
+doing.</li>
+<li>Change the 2 in TICKS to 10 to blink five times a second.</li>
+<li>Take out the <code>sei</code> and run again. The LED never changes.
+At half a second the timer matches and sets its flag, but with
+interrupts off nothing can ever get the program out of
+<code>idle</code>, so the emulator stops there.</li>
+<li>Timer 1 can toggle the pin by itself, with no interrupt at all:
+set the COM1A0 bit in TCCR1A, and its output pin OC1A, which is PB1,
+Arduino pin 9, flips on every match. Make PB1 an output and watch it
+with <code>--pins</code>: you will hear "Pin PB1, Arduino pin 9, went
+high at 0.500000 seconds".</li>
+</ul>
+
+<nav class="lessons" aria-label="Lessons">
+<p>Previous: <a href="hello.html">Lesson 2: Hello from the Serial Port</a>.</p>
+<p><a href="opcodes.html">The instruction reference</a>.</p>
+<p><a href="index.html">Back to the list of lessons</a></p>
+</nav>
+
+</body>
+</html>

@@ -1,0 +1,1406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATmega328P Instruction Reference</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#groups">Skip to the instruction groups</a>
+
+<h1>ATmega328P Instruction Reference</h1>
+
+<p>Every instruction the ATmega328P runs, grouped by what it does. Each
+group starts with a table you can scan quickly, then gives each
+instruction its own heading with the details: what it does, its bit
+pattern, the flags it changes, how many clock cycles it takes and an
+example. Use your screen reader's heading keys to move between
+instructions.</p>
+
+<p><em>This page is generated from <code>atmega328p/reference.py</code>,
+and the tests check every cycle count here against the emulator.</em></p>
+
+<h2 id="reading">How to Read the Entries</h2>
+
+<ul>
+<li><strong>Rd</strong> is the destination register and <strong>Rr</strong>
+the source register, r0 to r31 unless the entry says otherwise.</li>
+<li><strong>K</strong> is a constant. <strong>k</strong> is a code address,
+which the assembler takes as a label.</li>
+<li><strong>A</strong> is an I/O address and <strong>b</strong> a bit number
+from 0 to 7. <strong>s</strong> is a bit of the status register SREG, and
+<strong>q</strong> a displacement from 0 to 63.</li>
+<li>The <strong>bit pattern</strong> shows the 16-bit instruction word,
+most significant bit first, in groups of four. Letters mark where each
+operand's bits go: d for Rd, r for Rr, K for a constant, k for an
+address, A, b, s and q as above.</li>
+<li>The <strong>flags</strong> are the bits of SREG: carry, zero, negative,
+overflow, sign, half carry, the T bit and interrupt enable.</li>
+<li><strong>Cycles</strong> are clock cycles. At the Uno's 16 MHz, one
+cycle is a sixteenth of a microsecond.</li>
+<li>An <strong>alias</strong> is another name for an existing instruction:
+<code>clr r16</code> is really <code>eor r16, r16</code>.</li>
+</ul>
+
+<h2 id="groups">Instruction Groups</h2>
+<ul>
+<li><a href="#g-arithmetic-and-logic">Arithmetic and logic</a>, 28 entries</li>
+<li><a href="#g-jumps-calls-and-branches">Jumps, calls and branches</a>, 36 entries</li>
+<li><a href="#g-bits-shifts-and-flags">Bits, shifts and flags</a>, 28 entries</li>
+<li><a href="#g-moving-data">Moving data</a>, 19 entries</li>
+<li><a href="#g-chip-control">Chip control</a>, 4 entries</li>
+</ul>
+
+<h2 id="g-arithmetic-and-logic">Arithmetic and logic</h2>
+<table>
+<caption>Arithmetic and logic: summary</caption>
+<tr><th scope="col">Instruction</th><th scope="col">What it does</th><th scope="col">Flags</th><th scope="col">Cycles</th></tr>
+<tr><td><a href="#i-add-rdrr"><code>add Rd, Rr</code></a></td><td>Add Rr to Rd.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-adc-rdrr"><code>adc Rd, Rr</code></a></td><td>Add Rr and the carry to Rd.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-adiw-rdk"><code>adiw Rd, K</code></a></td><td>Add K (0 to 63) to the register pair Rd+1:Rd.</td><td>Z C N V S</td><td>2</td></tr>
+<tr><td><a href="#i-sub-rdrr"><code>sub Rd, Rr</code></a></td><td>Subtract Rr from Rd.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-subi-rdk"><code>subi Rd, K</code></a></td><td>Subtract the constant K from Rd.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-sbc-rdrr"><code>sbc Rd, Rr</code></a></td><td>Subtract Rr and the carry from Rd.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-sbci-rdk"><code>sbci Rd, K</code></a></td><td>Subtract K and the carry from Rd.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-sbiw-rdk"><code>sbiw Rd, K</code></a></td><td>Subtract K (0 to 63) from the register pair Rd+1:Rd.</td><td>Z C N V S</td><td>2</td></tr>
+<tr><td><a href="#i-and-rdrr"><code>and Rd, Rr</code></a></td><td>AND Rd with Rr, bit by bit.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-andi-rdk"><code>andi Rd, K</code></a></td><td>AND Rd with the constant K.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-or-rdrr"><code>or Rd, Rr</code></a></td><td>OR Rd with Rr, bit by bit.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-ori-rdk"><code>ori Rd, K</code></a></td><td>OR Rd with the constant K.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-eor-rdrr"><code>eor Rd, Rr</code></a></td><td>Exclusive-OR Rd with Rr, bit by bit.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-com-rd"><code>com Rd</code></a></td><td>Flip every bit of Rd (ones&#x27; complement).</td><td>Z C N V S (C set, V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-neg-rd"><code>neg Rd</code></a></td><td>Replace Rd with 0 minus Rd (two&#x27;s complement).</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-sbr-rdk"><code>sbr Rd, K</code></a></td><td>Set the bits of Rd that are 1 in K.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-cbr-rdk"><code>cbr Rd, K</code></a></td><td>Clear the bits of Rd that are 1 in K.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-inc-rd"><code>inc Rd</code></a></td><td>Add 1 to Rd.</td><td>Z N V S</td><td>1</td></tr>
+<tr><td><a href="#i-dec-rd"><code>dec Rd</code></a></td><td>Subtract 1 from Rd.</td><td>Z N V S</td><td>1</td></tr>
+<tr><td><a href="#i-tst-rd"><code>tst Rd</code></a></td><td>Set the flags for Rd, to test it for zero or minus.</td><td>Z N V S (V cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-clr-rd"><code>clr Rd</code></a></td><td>Set Rd to 0.</td><td>Z N V S (Z set, others cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-ser-rd"><code>ser Rd</code></a></td><td>Set Rd to hex FF.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-mul-rdrr"><code>mul Rd, Rr</code></a></td><td>Multiply Rd by Rr, both unsigned. The 16-bit result goes in r1:r0.</td><td>Z C (C is bit 15 of the result)</td><td>2</td></tr>
+<tr><td><a href="#i-muls-rdrr"><code>muls Rd, Rr</code></a></td><td>Multiply Rd by Rr, both signed, into r1:r0.</td><td>Z C</td><td>2</td></tr>
+<tr><td><a href="#i-mulsu-rdrr"><code>mulsu Rd, Rr</code></a></td><td>Multiply signed Rd by unsigned Rr, into r1:r0.</td><td>Z C</td><td>2</td></tr>
+<tr><td><a href="#i-fmul-rdrr"><code>fmul Rd, Rr</code></a></td><td>Multiply unsigned fractions Rd and Rr; the result, shifted left one bit, goes in r1:r0.</td><td>Z C</td><td>2</td></tr>
+<tr><td><a href="#i-fmuls-rdrr"><code>fmuls Rd, Rr</code></a></td><td>As fmul, for signed fractions.</td><td>Z C</td><td>2</td></tr>
+<tr><td><a href="#i-fmulsu-rdrr"><code>fmulsu Rd, Rr</code></a></td><td>As fmul, for a signed Rd and an unsigned Rr.</td><td>Z C</td><td>2</td></tr>
+</table>
+
+<h3 id="i-add-rdrr"><code>add Rd, Rr</code></h3>
+<p>Add Rr to Rd.</p>
+<ul>
+<li>Bit pattern: <code>0000 11rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>add r16, r17</code></li>
+</ul>
+
+<h3 id="i-adc-rdrr"><code>adc Rd, Rr</code></h3>
+<p>Add Rr and the carry to Rd.</p>
+<ul>
+<li>Bit pattern: <code>0001 11rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>adc r16, r17</code></li>
+</ul>
+<p>Use it after add to add the next byte of a longer number.</p>
+
+<h3 id="i-adiw-rdk"><code>adiw Rd, K</code></h3>
+<p>Add K (0 to 63) to the register pair Rd+1:Rd.</p>
+<ul>
+<li>Bit pattern: <code>1001 0110 KKdd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>adiw r24, 1</code></li>
+</ul>
+<p>Rd is r24, r26, r28 or r30, so the pair is r25:r24, X, Y or Z.</p>
+
+<h3 id="i-sub-rdrr"><code>sub Rd, Rr</code></h3>
+<p>Subtract Rr from Rd.</p>
+<ul>
+<li>Bit pattern: <code>0001 10rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sub r16, r17</code></li>
+</ul>
+
+<h3 id="i-subi-rdk"><code>subi Rd, K</code></h3>
+<p>Subtract the constant K from Rd.</p>
+<ul>
+<li>Bit pattern: <code>0101 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>subi r16, 5</code></li>
+</ul>
+<p>Rd is r16 to r31. There is no addi; write subi Rd, -K to add K.</p>
+
+<h3 id="i-sbc-rdrr"><code>sbc Rd, Rr</code></h3>
+<p>Subtract Rr and the carry from Rd.</p>
+<ul>
+<li>Bit pattern: <code>0000 10rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sbc r16, r17</code></li>
+</ul>
+<p>Z is only ever cleared, never set, so after a chain of sub and sbc it tells you whether the whole multi-byte result is zero.</p>
+
+<h3 id="i-sbci-rdk"><code>sbci Rd, K</code></h3>
+<p>Subtract K and the carry from Rd.</p>
+<ul>
+<li>Bit pattern: <code>0100 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sbci r16, 0</code></li>
+</ul>
+<p>Rd is r16 to r31. Z works as for sbc.</p>
+
+<h3 id="i-sbiw-rdk"><code>sbiw Rd, K</code></h3>
+<p>Subtract K (0 to 63) from the register pair Rd+1:Rd.</p>
+<ul>
+<li>Bit pattern: <code>1001 0111 KKdd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>sbiw r24, 1</code></li>
+</ul>
+<p>Rd is r24, r26, r28 or r30.</p>
+
+<h3 id="i-and-rdrr"><code>and Rd, Rr</code></h3>
+<p>AND Rd with Rr, bit by bit.</p>
+<ul>
+<li>Bit pattern: <code>0010 00rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>and r16, r17</code></li>
+</ul>
+
+<h3 id="i-andi-rdk"><code>andi Rd, K</code></h3>
+<p>AND Rd with the constant K.</p>
+<ul>
+<li>Bit pattern: <code>0111 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>andi r16, 0x0F</code></li>
+</ul>
+<p>Rd is r16 to r31.</p>
+
+<h3 id="i-or-rdrr"><code>or Rd, Rr</code></h3>
+<p>OR Rd with Rr, bit by bit.</p>
+<ul>
+<li>Bit pattern: <code>0010 10rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>or r16, r17</code></li>
+</ul>
+
+<h3 id="i-ori-rdk"><code>ori Rd, K</code></h3>
+<p>OR Rd with the constant K.</p>
+<ul>
+<li>Bit pattern: <code>0110 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>ori r16, 0x80</code></li>
+</ul>
+<p>Rd is r16 to r31.</p>
+
+<h3 id="i-eor-rdrr"><code>eor Rd, Rr</code></h3>
+<p>Exclusive-OR Rd with Rr, bit by bit.</p>
+<ul>
+<li>Bit pattern: <code>0010 01rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>eor r16, r17</code></li>
+</ul>
+
+<h3 id="i-com-rd"><code>com Rd</code></h3>
+<p>Flip every bit of Rd (ones&#x27; complement).</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign (C set, V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>com r16</code></li>
+</ul>
+
+<h3 id="i-neg-rd"><code>neg Rd</code></h3>
+<p>Replace Rd with 0 minus Rd (two&#x27;s complement).</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0001</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>neg r16</code></li>
+</ul>
+
+<h3 id="i-sbr-rdk"><code>sbr Rd, K</code></h3>
+<p>Set the bits of Rd that are 1 in K.</p>
+<ul>
+<li>Alias: assembles as <code>ori Rd, K</code>.</li>
+<li>Bit pattern: <code>0110 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sbr r16, 0x03</code></li>
+</ul>
+
+<h3 id="i-cbr-rdk"><code>cbr Rd, K</code></h3>
+<p>Clear the bits of Rd that are 1 in K.</p>
+<ul>
+<li>Alias: assembles as <code>andi Rd, ~K</code>.</li>
+<li>Bit pattern: <code>0111 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cbr r16, 0x03</code></li>
+</ul>
+
+<h3 id="i-inc-rd"><code>inc Rd</code></h3>
+<p>Add 1 to Rd.</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0011</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>inc r16</code></li>
+</ul>
+<p>The carry is not changed, so inc can count a loop inside multi-byte arithmetic.</p>
+
+<h3 id="i-dec-rd"><code>dec Rd</code></h3>
+<p>Subtract 1 from Rd.</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 1010</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>dec r16</code></li>
+</ul>
+<p>The carry is not changed.</p>
+
+<h3 id="i-tst-rd"><code>tst Rd</code></h3>
+<p>Set the flags for Rd, to test it for zero or minus.</p>
+<ul>
+<li>Alias: assembles as <code>and Rd, Rd</code>.</li>
+<li>Bit pattern: <code>0010 00rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (V cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>tst r16</code></li>
+</ul>
+
+<h3 id="i-clr-rd"><code>clr Rd</code></h3>
+<p>Set Rd to 0.</p>
+<ul>
+<li>Alias: assembles as <code>eor Rd, Rd</code>.</li>
+<li>Bit pattern: <code>0010 01rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, negative, overflow, sign (Z set, others cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>clr r16</code></li>
+</ul>
+
+<h3 id="i-ser-rd"><code>ser Rd</code></h3>
+<p>Set Rd to hex FF.</p>
+<ul>
+<li>Alias: assembles as <code>ldi Rd, 0xFF</code>.</li>
+<li>Bit pattern: <code>1110 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>ser r16</code></li>
+</ul>
+
+<h3 id="i-mul-rdrr"><code>mul Rd, Rr</code></h3>
+<p>Multiply Rd by Rr, both unsigned. The 16-bit result goes in r1:r0.</p>
+<ul>
+<li>Bit pattern: <code>1001 11rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry (C is bit 15 of the result).</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>mul r16, r17</code></li>
+</ul>
+<p>Clear r1 afterwards if your code (or the C compiler&#x27;s) expects it to be 0.</p>
+
+<h3 id="i-muls-rdrr"><code>muls Rd, Rr</code></h3>
+<p>Multiply Rd by Rr, both signed, into r1:r0.</p>
+<ul>
+<li>Bit pattern: <code>0000 0010 dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>muls r16, r17</code></li>
+</ul>
+<p>Rd and Rr are r16 to r31.</p>
+
+<h3 id="i-mulsu-rdrr"><code>mulsu Rd, Rr</code></h3>
+<p>Multiply signed Rd by unsigned Rr, into r1:r0.</p>
+<ul>
+<li>Bit pattern: <code>0000 0011 0ddd 0rrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>mulsu r16, r17</code></li>
+</ul>
+<p>Rd and Rr are r16 to r23.</p>
+
+<h3 id="i-fmul-rdrr"><code>fmul Rd, Rr</code></h3>
+<p>Multiply unsigned fractions Rd and Rr; the result, shifted left one bit, goes in r1:r0.</p>
+<ul>
+<li>Bit pattern: <code>0000 0011 0ddd 1rrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>fmul r16, r17</code></li>
+</ul>
+<p>Rd and Rr are r16 to r23.</p>
+
+<h3 id="i-fmuls-rdrr"><code>fmuls Rd, Rr</code></h3>
+<p>As fmul, for signed fractions.</p>
+<ul>
+<li>Bit pattern: <code>0000 0011 1ddd 0rrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>fmuls r16, r17</code></li>
+</ul>
+<p>Rd and Rr are r16 to r23.</p>
+
+<h3 id="i-fmulsu-rdrr"><code>fmulsu Rd, Rr</code></h3>
+<p>As fmul, for a signed Rd and an unsigned Rr.</p>
+<ul>
+<li>Bit pattern: <code>0000 0011 1ddd 1rrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>fmulsu r16, r17</code></li>
+</ul>
+<p>Rd and Rr are r16 to r23.</p>
+
+<h2 id="g-jumps-calls-and-branches">Jumps, calls and branches</h2>
+<table>
+<caption>Jumps, calls and branches: summary</caption>
+<tr><th scope="col">Instruction</th><th scope="col">What it does</th><th scope="col">Flags</th><th scope="col">Cycles</th></tr>
+<tr><td><a href="#i-rjmp-k"><code>rjmp k</code></a></td><td>Jump to k, up to 2048 words back or 2047 forward.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-ijmp"><code>ijmp</code></a></td><td>Jump to the word address in Z.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-jmp-k"><code>jmp k</code></a></td><td>Jump to any address k in the 16K words of flash.</td><td>none</td><td>3</td></tr>
+<tr><td><a href="#i-rcall-k"><code>rcall k</code></a></td><td>Call the subroutine at k (in rjmp&#x27;s range): push the return address and jump.</td><td>none</td><td>3</td></tr>
+<tr><td><a href="#i-icall"><code>icall</code></a></td><td>Call the subroutine at the word address in Z.</td><td>none</td><td>3</td></tr>
+<tr><td><a href="#i-call-k"><code>call k</code></a></td><td>Call the subroutine at any address k.</td><td>none</td><td>4</td></tr>
+<tr><td><a href="#i-ret"><code>ret</code></a></td><td>Return from a subroutine: pop the return address.</td><td>none</td><td>4</td></tr>
+<tr><td><a href="#i-reti"><code>reti</code></a></td><td>Return from an interrupt: pop the return address and set I.</td><td>I</td><td>4</td></tr>
+<tr><td><a href="#i-cpse-rdrr"><code>cpse Rd, Rr</code></a></td><td>Skip the next instruction if Rd equals Rr.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-cp-rdrr"><code>cp Rd, Rr</code></a></td><td>Compare Rd with Rr: subtract, keep only the flags.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-cpc-rdrr"><code>cpc Rd, Rr</code></a></td><td>Compare with carry, for the next byte of a longer number.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-cpi-rdk"><code>cpi Rd, K</code></a></td><td>Compare Rd with the constant K.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-sbrc-rrb"><code>sbrc Rr, b</code></a></td><td>Skip the next instruction if bit b of Rr is 0.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-sbrs-rrb"><code>sbrs Rr, b</code></a></td><td>Skip the next instruction if bit b of Rr is 1.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-sbic-ab"><code>sbic A, b</code></a></td><td>Skip the next instruction if bit b of I/O register A is 0.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-sbis-ab"><code>sbis A, b</code></a></td><td>Skip the next instruction if bit b of I/O register A is 1.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brbs-sk"><code>brbs s, k</code></a></td><td>Branch to k if SREG bit s is 1.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brbc-sk"><code>brbc s, k</code></a></td><td>Branch to k if SREG bit s is 0.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-breq-k"><code>breq k</code></a></td><td>Branch if equal (Z is 1).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brne-k"><code>brne k</code></a></td><td>Branch if not equal (Z is 0).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brcs-k"><code>brcs k</code></a></td><td>Branch if carry set.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brcc-k"><code>brcc k</code></a></td><td>Branch if carry clear.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brlo-k"><code>brlo k</code></a></td><td>Branch if lower, unsigned (same as brcs).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brsh-k"><code>brsh k</code></a></td><td>Branch if same or higher, unsigned (same as brcc).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brmi-k"><code>brmi k</code></a></td><td>Branch if minus (N is 1).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brpl-k"><code>brpl k</code></a></td><td>Branch if plus (N is 0).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brvs-k"><code>brvs k</code></a></td><td>Branch if overflow set.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brvc-k"><code>brvc k</code></a></td><td>Branch if overflow clear.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brlt-k"><code>brlt k</code></a></td><td>Branch if less than, signed (S is 1).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brge-k"><code>brge k</code></a></td><td>Branch if greater or equal, signed (S is 0).</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brhs-k"><code>brhs k</code></a></td><td>Branch if half carry set.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brhc-k"><code>brhc k</code></a></td><td>Branch if half carry clear.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brts-k"><code>brts k</code></a></td><td>Branch if the T bit is set.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brtc-k"><code>brtc k</code></a></td><td>Branch if the T bit is clear.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brie-k"><code>brie k</code></a></td><td>Branch if interrupts are enabled.</td><td>none</td><td>1 or more</td></tr>
+<tr><td><a href="#i-brid-k"><code>brid k</code></a></td><td>Branch if interrupts are disabled.</td><td>none</td><td>1 or more</td></tr>
+</table>
+
+<h3 id="i-rjmp-k"><code>rjmp k</code></h3>
+<p>Jump to k, up to 2048 words back or 2047 forward.</p>
+<ul>
+<li>Bit pattern: <code>1100 kkkk kkkk kkkk</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>rjmp PC+1</code></li>
+</ul>
+
+<h3 id="i-ijmp"><code>ijmp</code></h3>
+<p>Jump to the word address in Z.</p>
+<ul>
+<li>Bit pattern: <code>1001 0100 0000 1001</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+</ul>
+
+<h3 id="i-jmp-k"><code>jmp k</code></h3>
+<p>Jump to any address k in the 16K words of flash.</p>
+<ul>
+<li>Bit pattern: <code>1001 010k kkkk 110k, then a second word holding the address</code>.</li>
+<li>Size: 2 words, 4 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 3.</li>
+<li>Example: <code>jmp PC+2</code></li>
+</ul>
+<p>Two words long.</p>
+
+<h3 id="i-rcall-k"><code>rcall k</code></h3>
+<p>Call the subroutine at k (in rjmp&#x27;s range): push the return address and jump.</p>
+<ul>
+<li>Bit pattern: <code>1101 kkkk kkkk kkkk</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 3.</li>
+</ul>
+
+<h3 id="i-icall"><code>icall</code></h3>
+<p>Call the subroutine at the word address in Z.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 0000 1001</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 3.</li>
+</ul>
+
+<h3 id="i-call-k"><code>call k</code></h3>
+<p>Call the subroutine at any address k.</p>
+<ul>
+<li>Bit pattern: <code>1001 010k kkkk 111k, then a second word holding the address</code>.</li>
+<li>Size: 2 words, 4 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 4.</li>
+</ul>
+<p>Two words long.</p>
+
+<h3 id="i-ret"><code>ret</code></h3>
+<p>Return from a subroutine: pop the return address.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 0000 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 4.</li>
+</ul>
+
+<h3 id="i-reti"><code>reti</code></h3>
+<p>Return from an interrupt: pop the return address and set I.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 0001 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Interrupt enable.</li>
+<li>Cycles: 4.</li>
+</ul>
+<p>One instruction of the main program always runs before the next interrupt is taken.</p>
+
+<h3 id="i-cpse-rdrr"><code>cpse Rd, Rr</code></h3>
+<p>Skip the next instruction if Rd equals Rr.</p>
+<ul>
+<li>Bit pattern: <code>0001 00rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if it skips a 1-word instruction, or 3 if it skips a 2-word one.</li>
+</ul>
+
+<h3 id="i-cp-rdrr"><code>cp Rd, Rr</code></h3>
+<p>Compare Rd with Rr: subtract, keep only the flags.</p>
+<ul>
+<li>Bit pattern: <code>0001 01rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cp r16, r17</code></li>
+</ul>
+
+<h3 id="i-cpc-rdrr"><code>cpc Rd, Rr</code></h3>
+<p>Compare with carry, for the next byte of a longer number.</p>
+<ul>
+<li>Bit pattern: <code>0000 01rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cpc r16, r17</code></li>
+</ul>
+<p>Z is only ever cleared, as for sbc.</p>
+
+<h3 id="i-cpi-rdk"><code>cpi Rd, K</code></h3>
+<p>Compare Rd with the constant K.</p>
+<ul>
+<li>Bit pattern: <code>0011 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cpi r16, 10</code></li>
+</ul>
+<p>Rd is r16 to r31.</p>
+
+<h3 id="i-sbrc-rrb"><code>sbrc Rr, b</code></h3>
+<p>Skip the next instruction if bit b of Rr is 0.</p>
+<ul>
+<li>Bit pattern: <code>1111 110r rrrr 0bbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if it skips a 1-word instruction, or 3 if it skips a 2-word one.</li>
+</ul>
+
+<h3 id="i-sbrs-rrb"><code>sbrs Rr, b</code></h3>
+<p>Skip the next instruction if bit b of Rr is 1.</p>
+<ul>
+<li>Bit pattern: <code>1111 111r rrrr 0bbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if it skips a 1-word instruction, or 3 if it skips a 2-word one.</li>
+</ul>
+
+<h3 id="i-sbic-ab"><code>sbic A, b</code></h3>
+<p>Skip the next instruction if bit b of I/O register A is 0.</p>
+<ul>
+<li>Bit pattern: <code>1001 1001 AAAA Abbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if it skips a 1-word instruction, or 3 if it skips a 2-word one.</li>
+</ul>
+<p>A is an I/O address from 0 to 31.</p>
+
+<h3 id="i-sbis-ab"><code>sbis A, b</code></h3>
+<p>Skip the next instruction if bit b of I/O register A is 1.</p>
+<ul>
+<li>Bit pattern: <code>1001 1011 AAAA Abbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if it skips a 1-word instruction, or 3 if it skips a 2-word one.</li>
+</ul>
+<p>A is an I/O address from 0 to 31.</p>
+
+<h3 id="i-brbs-sk"><code>brbs s, k</code></h3>
+<p>Branch to k if SREG bit s is 1.</p>
+<ul>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+<p>k is 64 words back to 63 forward. The named branches below are this or brbc with a fixed s.</p>
+
+<h3 id="i-brbc-sk"><code>brbc s, k</code></h3>
+<p>Branch to k if SREG bit s is 0.</p>
+<ul>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-breq-k"><code>breq k</code></h3>
+<p>Branch if equal (Z is 1).</p>
+<ul>
+<li>Alias: assembles as <code>brbs 1, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brne-k"><code>brne k</code></h3>
+<p>Branch if not equal (Z is 0).</p>
+<ul>
+<li>Alias: assembles as <code>brbc 1, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brcs-k"><code>brcs k</code></h3>
+<p>Branch if carry set.</p>
+<ul>
+<li>Alias: assembles as <code>brbs 0, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brcc-k"><code>brcc k</code></h3>
+<p>Branch if carry clear.</p>
+<ul>
+<li>Alias: assembles as <code>brbc 0, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brlo-k"><code>brlo k</code></h3>
+<p>Branch if lower, unsigned (same as brcs).</p>
+<ul>
+<li>Alias: assembles as <code>brbs 0, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brsh-k"><code>brsh k</code></h3>
+<p>Branch if same or higher, unsigned (same as brcc).</p>
+<ul>
+<li>Alias: assembles as <code>brbc 0, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brmi-k"><code>brmi k</code></h3>
+<p>Branch if minus (N is 1).</p>
+<ul>
+<li>Alias: assembles as <code>brbs 2, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brpl-k"><code>brpl k</code></h3>
+<p>Branch if plus (N is 0).</p>
+<ul>
+<li>Alias: assembles as <code>brbc 2, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brvs-k"><code>brvs k</code></h3>
+<p>Branch if overflow set.</p>
+<ul>
+<li>Alias: assembles as <code>brbs 3, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brvc-k"><code>brvc k</code></h3>
+<p>Branch if overflow clear.</p>
+<ul>
+<li>Alias: assembles as <code>brbc 3, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brlt-k"><code>brlt k</code></h3>
+<p>Branch if less than, signed (S is 1).</p>
+<ul>
+<li>Alias: assembles as <code>brbs 4, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brge-k"><code>brge k</code></h3>
+<p>Branch if greater or equal, signed (S is 0).</p>
+<ul>
+<li>Alias: assembles as <code>brbc 4, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brhs-k"><code>brhs k</code></h3>
+<p>Branch if half carry set.</p>
+<ul>
+<li>Alias: assembles as <code>brbs 5, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brhc-k"><code>brhc k</code></h3>
+<p>Branch if half carry clear.</p>
+<ul>
+<li>Alias: assembles as <code>brbc 5, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brts-k"><code>brts k</code></h3>
+<p>Branch if the T bit is set.</p>
+<ul>
+<li>Alias: assembles as <code>brbs 6, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brtc-k"><code>brtc k</code></h3>
+<p>Branch if the T bit is clear.</p>
+<ul>
+<li>Alias: assembles as <code>brbc 6, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brie-k"><code>brie k</code></h3>
+<p>Branch if interrupts are enabled.</p>
+<ul>
+<li>Alias: assembles as <code>brbs 7, k</code>.</li>
+<li>Bit pattern: <code>1111 00kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h3 id="i-brid-k"><code>brid k</code></h3>
+<p>Branch if interrupts are disabled.</p>
+<ul>
+<li>Alias: assembles as <code>brbc 7, k</code>.</li>
+<li>Bit pattern: <code>1111 01kk kkkk ksss</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1, or 2 if the branch is taken.</li>
+</ul>
+
+<h2 id="g-bits-shifts-and-flags">Bits, shifts and flags</h2>
+<table>
+<caption>Bits, shifts and flags: summary</caption>
+<tr><th scope="col">Instruction</th><th scope="col">What it does</th><th scope="col">Flags</th><th scope="col">Cycles</th></tr>
+<tr><td><a href="#i-sbi-ab"><code>sbi A, b</code></a></td><td>Set bit b of I/O register A.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-cbi-ab"><code>cbi A, b</code></a></td><td>Clear bit b of I/O register A.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-lsl-rd"><code>lsl Rd</code></a></td><td>Shift Rd left one bit; bit 7 goes to the carry.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-lsr-rd"><code>lsr Rd</code></a></td><td>Shift Rd right one bit; bit 0 goes to the carry.</td><td>Z C N V S (N cleared)</td><td>1</td></tr>
+<tr><td><a href="#i-rol-rd"><code>rol Rd</code></a></td><td>Rotate Rd left through the carry.</td><td>Z C N V S H</td><td>1</td></tr>
+<tr><td><a href="#i-ror-rd"><code>ror Rd</code></a></td><td>Rotate Rd right through the carry.</td><td>Z C N V S</td><td>1</td></tr>
+<tr><td><a href="#i-asr-rd"><code>asr Rd</code></a></td><td>Shift Rd right one bit, keeping bit 7: a signed divide by 2.</td><td>Z C N V S</td><td>1</td></tr>
+<tr><td><a href="#i-swap-rd"><code>swap Rd</code></a></td><td>Swap the high and low nibbles of Rd.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-bset-s"><code>bset s</code></a></td><td>Set SREG bit s.</td><td>the bit set</td><td>1</td></tr>
+<tr><td><a href="#i-bclr-s"><code>bclr s</code></a></td><td>Clear SREG bit s.</td><td>the bit cleared</td><td>1</td></tr>
+<tr><td><a href="#i-bst-rrb"><code>bst Rr, b</code></a></td><td>Copy bit b of Rr into the T bit.</td><td>T</td><td>1</td></tr>
+<tr><td><a href="#i-bld-rdb"><code>bld Rd, b</code></a></td><td>Copy the T bit into bit b of Rd.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-sec"><code>sec</code></a></td><td>Set the carry.</td><td>C</td><td>1</td></tr>
+<tr><td><a href="#i-clc"><code>clc</code></a></td><td>Clear the carry.</td><td>C</td><td>1</td></tr>
+<tr><td><a href="#i-sez"><code>sez</code></a></td><td>Set the zero flag.</td><td>Z</td><td>1</td></tr>
+<tr><td><a href="#i-clz"><code>clz</code></a></td><td>Clear the zero flag.</td><td>Z</td><td>1</td></tr>
+<tr><td><a href="#i-sen"><code>sen</code></a></td><td>Set the negative flag.</td><td>N</td><td>1</td></tr>
+<tr><td><a href="#i-cln"><code>cln</code></a></td><td>Clear the negative flag.</td><td>N</td><td>1</td></tr>
+<tr><td><a href="#i-sev"><code>sev</code></a></td><td>Set the overflow flag.</td><td>V</td><td>1</td></tr>
+<tr><td><a href="#i-clv"><code>clv</code></a></td><td>Clear the overflow flag.</td><td>V</td><td>1</td></tr>
+<tr><td><a href="#i-ses"><code>ses</code></a></td><td>Set the sign flag.</td><td>S</td><td>1</td></tr>
+<tr><td><a href="#i-cls"><code>cls</code></a></td><td>Clear the sign flag.</td><td>S</td><td>1</td></tr>
+<tr><td><a href="#i-seh"><code>seh</code></a></td><td>Set the half carry flag.</td><td>H</td><td>1</td></tr>
+<tr><td><a href="#i-clh"><code>clh</code></a></td><td>Clear the half carry flag.</td><td>H</td><td>1</td></tr>
+<tr><td><a href="#i-set"><code>set</code></a></td><td>Set the T bit.</td><td>T</td><td>1</td></tr>
+<tr><td><a href="#i-clt"><code>clt</code></a></td><td>Clear the T bit.</td><td>T</td><td>1</td></tr>
+<tr><td><a href="#i-sei"><code>sei</code></a></td><td>Enable interrupts.</td><td>I</td><td>1</td></tr>
+<tr><td><a href="#i-cli"><code>cli</code></a></td><td>Disable interrupts.</td><td>I</td><td>1</td></tr>
+</table>
+
+<h3 id="i-sbi-ab"><code>sbi A, b</code></h3>
+<p>Set bit b of I/O register A.</p>
+<ul>
+<li>Bit pattern: <code>1001 1010 AAAA Abbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>sbi 0x05, 5</code></li>
+</ul>
+<p>A is an I/O address from 0 to 31. On the ATmega328P only that bit is written, so sbi is safe on flag registers; on a PINx register it toggles the PORTx bit.</p>
+
+<h3 id="i-cbi-ab"><code>cbi A, b</code></h3>
+<p>Clear bit b of I/O register A.</p>
+<ul>
+<li>Bit pattern: <code>1001 1000 AAAA Abbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>cbi 0x05, 5</code></li>
+</ul>
+<p>A is an I/O address from 0 to 31.</p>
+
+<h3 id="i-lsl-rd"><code>lsl Rd</code></h3>
+<p>Shift Rd left one bit; bit 7 goes to the carry.</p>
+<ul>
+<li>Alias: assembles as <code>add Rd, Rd</code>.</li>
+<li>Bit pattern: <code>0000 11rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>lsl r16</code></li>
+</ul>
+
+<h3 id="i-lsr-rd"><code>lsr Rd</code></h3>
+<p>Shift Rd right one bit; bit 0 goes to the carry.</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0110</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign (N cleared).</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>lsr r16</code></li>
+</ul>
+
+<h3 id="i-rol-rd"><code>rol Rd</code></h3>
+<p>Rotate Rd left through the carry.</p>
+<ul>
+<li>Alias: assembles as <code>adc Rd, Rd</code>.</li>
+<li>Bit pattern: <code>0001 11rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign, half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>rol r16</code></li>
+</ul>
+
+<h3 id="i-ror-rd"><code>ror Rd</code></h3>
+<p>Rotate Rd right through the carry.</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0111</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>ror r16</code></li>
+</ul>
+
+<h3 id="i-asr-rd"><code>asr Rd</code></h3>
+<p>Shift Rd right one bit, keeping bit 7: a signed divide by 2.</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0101</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero, carry, negative, overflow, sign.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>asr r16</code></li>
+</ul>
+
+<h3 id="i-swap-rd"><code>swap Rd</code></h3>
+<p>Swap the high and low nibbles of Rd.</p>
+<ul>
+<li>Bit pattern: <code>1001 010d dddd 0010</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>swap r16</code></li>
+</ul>
+
+<h3 id="i-bset-s"><code>bset s</code></h3>
+<p>Set SREG bit s.</p>
+<ul>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Only the bit set.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>bset 6</code></li>
+</ul>
+<p>sec, sez, sen, sev, ses, seh, set and sei are bset with a fixed s.</p>
+
+<h3 id="i-bclr-s"><code>bclr s</code></h3>
+<p>Clear SREG bit s.</p>
+<ul>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Only the bit cleared.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>bclr 6</code></li>
+</ul>
+<p>clc, clz, cln, clv, cls, clh, clt and cli are bclr with a fixed s.</p>
+
+<h3 id="i-bst-rrb"><code>bst Rr, b</code></h3>
+<p>Copy bit b of Rr into the T bit.</p>
+<ul>
+<li>Bit pattern: <code>1111 101d dddd 0bbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: T bit.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>bst r16, 3</code></li>
+</ul>
+
+<h3 id="i-bld-rdb"><code>bld Rd, b</code></h3>
+<p>Copy the T bit into bit b of Rd.</p>
+<ul>
+<li>Bit pattern: <code>1111 100d dddd 0bbb</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>bld r16, 3</code></li>
+</ul>
+
+<h3 id="i-sec"><code>sec</code></h3>
+<p>Set the carry.</p>
+<ul>
+<li>Alias: assembles as <code>bset 0</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sec</code></li>
+</ul>
+
+<h3 id="i-clc"><code>clc</code></h3>
+<p>Clear the carry.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 0</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>clc</code></li>
+</ul>
+
+<h3 id="i-sez"><code>sez</code></h3>
+<p>Set the zero flag.</p>
+<ul>
+<li>Alias: assembles as <code>bset 1</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sez</code></li>
+</ul>
+
+<h3 id="i-clz"><code>clz</code></h3>
+<p>Clear the zero flag.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 1</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Zero.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>clz</code></li>
+</ul>
+
+<h3 id="i-sen"><code>sen</code></h3>
+<p>Set the negative flag.</p>
+<ul>
+<li>Alias: assembles as <code>bset 2</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Negative.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sen</code></li>
+</ul>
+
+<h3 id="i-cln"><code>cln</code></h3>
+<p>Clear the negative flag.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 2</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Negative.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cln</code></li>
+</ul>
+
+<h3 id="i-sev"><code>sev</code></h3>
+<p>Set the overflow flag.</p>
+<ul>
+<li>Alias: assembles as <code>bset 3</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Overflow.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sev</code></li>
+</ul>
+
+<h3 id="i-clv"><code>clv</code></h3>
+<p>Clear the overflow flag.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 3</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Overflow.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>clv</code></li>
+</ul>
+
+<h3 id="i-ses"><code>ses</code></h3>
+<p>Set the sign flag.</p>
+<ul>
+<li>Alias: assembles as <code>bset 4</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Sign.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>ses</code></li>
+</ul>
+
+<h3 id="i-cls"><code>cls</code></h3>
+<p>Clear the sign flag.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 4</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Sign.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cls</code></li>
+</ul>
+
+<h3 id="i-seh"><code>seh</code></h3>
+<p>Set the half carry flag.</p>
+<ul>
+<li>Alias: assembles as <code>bset 5</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>seh</code></li>
+</ul>
+
+<h3 id="i-clh"><code>clh</code></h3>
+<p>Clear the half carry flag.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 5</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Half carry.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>clh</code></li>
+</ul>
+
+<h3 id="i-set"><code>set</code></h3>
+<p>Set the T bit.</p>
+<ul>
+<li>Alias: assembles as <code>bset 6</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: T bit.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>set</code></li>
+</ul>
+
+<h3 id="i-clt"><code>clt</code></h3>
+<p>Clear the T bit.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 6</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: T bit.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>clt</code></li>
+</ul>
+
+<h3 id="i-sei"><code>sei</code></h3>
+<p>Enable interrupts.</p>
+<ul>
+<li>Alias: assembles as <code>bset 7</code>.</li>
+<li>Bit pattern: <code>1001 0100 0sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Interrupt enable.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sei</code></li>
+</ul>
+<p>The instruction after sei always runs before any interrupt.</p>
+
+<h3 id="i-cli"><code>cli</code></h3>
+<p>Disable interrupts.</p>
+<ul>
+<li>Alias: assembles as <code>bclr 7</code>.</li>
+<li>Bit pattern: <code>1001 0100 1sss 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: Interrupt enable.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>cli</code></li>
+</ul>
+
+<h2 id="g-moving-data">Moving data</h2>
+<table>
+<caption>Moving data: summary</caption>
+<tr><th scope="col">Instruction</th><th scope="col">What it does</th><th scope="col">Flags</th><th scope="col">Cycles</th></tr>
+<tr><td><a href="#i-mov-rdrr"><code>mov Rd, Rr</code></a></td><td>Copy Rr into Rd.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-movw-rdrr"><code>movw Rd, Rr</code></a></td><td>Copy the pair Rr+1:Rr into Rd+1:Rd.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-ldi-rdk"><code>ldi Rd, K</code></a></td><td>Load the constant K into Rd.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-ld-rdx"><code>ld Rd, X</code></a></td><td>Load Rd from the data address in X.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-ld-rdxplus"><code>ld Rd, X+</code></a></td><td>Load Rd from the address in X, then add 1 to X.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-ld-rdminusx"><code>ld Rd, -X</code></a></td><td>Subtract 1 from X, then load Rd from that address.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-ldd-rdyplusq"><code>ldd Rd, Y+q</code></a></td><td>Load Rd from the address Y plus q (0 to 63). Y does not change.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-lds-rdk"><code>lds Rd, k</code></a></td><td>Load Rd from data address k.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-st-xrr"><code>st X, Rr</code></a></td><td>Store Rr at the data address in X.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-std-yplusqrr"><code>std Y+q, Rr</code></a></td><td>Store Rr at the address Y plus q.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-sts-krr"><code>sts k, Rr</code></a></td><td>Store Rr at data address k.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-lpm"><code>lpm</code></a></td><td>Load r0 from program memory at the byte address in Z.</td><td>none</td><td>3</td></tr>
+<tr><td><a href="#i-lpm-rdz"><code>lpm Rd, Z</code></a></td><td>Load Rd from program memory at the byte address in Z.</td><td>none</td><td>3</td></tr>
+<tr><td><a href="#i-lpm-rdzplus"><code>lpm Rd, Z+</code></a></td><td>Load Rd from program memory at the byte address in Z, then add 1 to Z.</td><td>none</td><td>3</td></tr>
+<tr><td><a href="#i-spm"><code>spm</code></a></td><td>Write program memory (used by bootloaders).</td><td>none</td><td>varies</td></tr>
+<tr><td><a href="#i-in-rda"><code>in Rd, A</code></a></td><td>Read I/O register A into Rd.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-out-arr"><code>out A, Rr</code></a></td><td>Write Rr to I/O register A.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-push-rr"><code>push Rr</code></a></td><td>Store Rr at SP, then subtract 1 from SP.</td><td>none</td><td>2</td></tr>
+<tr><td><a href="#i-pop-rd"><code>pop Rd</code></a></td><td>Add 1 to SP, then load Rd from there.</td><td>none</td><td>2</td></tr>
+</table>
+
+<h3 id="i-mov-rdrr"><code>mov Rd, Rr</code></h3>
+<p>Copy Rr into Rd.</p>
+<ul>
+<li>Bit pattern: <code>0010 11rd dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>mov r16, r17</code></li>
+</ul>
+
+<h3 id="i-movw-rdrr"><code>movw Rd, Rr</code></h3>
+<p>Copy the pair Rr+1:Rr into Rd+1:Rd.</p>
+<ul>
+<li>Bit pattern: <code>0000 0001 dddd rrrr</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>movw r16, r18</code></li>
+</ul>
+<p>Rd and Rr are even: r0, r2 and so on up to r30.</p>
+
+<h3 id="i-ldi-rdk"><code>ldi Rd, K</code></h3>
+<p>Load the constant K into Rd.</p>
+<ul>
+<li>Bit pattern: <code>1110 KKKK dddd KKKK</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>ldi r16, 42</code></li>
+</ul>
+<p>Rd is r16 to r31.</p>
+
+<h3 id="i-ld-rdx"><code>ld Rd, X</code></h3>
+<p>Load Rd from the data address in X.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 1100</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>ld r16, X</code></li>
+</ul>
+<p>Also Y and Z. A data address reaches registers, I/O and SRAM.</p>
+
+<h3 id="i-ld-rdxplus"><code>ld Rd, X+</code></h3>
+<p>Load Rd from the address in X, then add 1 to X.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 1101</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>ld r16, X+</code></li>
+</ul>
+<p>Also Y+ and Z+. Good for walking through a buffer.</p>
+
+<h3 id="i-ld-rdminusx"><code>ld Rd, -X</code></h3>
+<p>Subtract 1 from X, then load Rd from that address.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 1110</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>ld r16, -X</code></li>
+</ul>
+<p>Also -Y and -Z.</p>
+
+<h3 id="i-ldd-rdyplusq"><code>ldd Rd, Y+q</code></h3>
+<p>Load Rd from the address Y plus q (0 to 63). Y does not change.</p>
+<ul>
+<li>Bit pattern: <code>10q0 qq0d dddd 1qqq</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>ldd r16, Y+3</code></li>
+</ul>
+<p>Also Z+q. C compilers use it for local variables on the stack.</p>
+
+<h3 id="i-lds-rdk"><code>lds Rd, k</code></h3>
+<p>Load Rd from data address k.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 0000, then a second word holding the address</code>.</li>
+<li>Size: 2 words, 4 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>lds r16, 0x0100</code></li>
+</ul>
+<p>Two words long. Use it for the extended I/O registers (data address 0x60 and up), which in and out cannot reach.</p>
+
+<h3 id="i-st-xrr"><code>st X, Rr</code></h3>
+<p>Store Rr at the data address in X.</p>
+<ul>
+<li>Bit pattern: <code>1001 001r rrrr 1100</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>st X, r16</code></li>
+</ul>
+<p>Also Y and Z, and X+ and -X forms as for ld.</p>
+
+<h3 id="i-std-yplusqrr"><code>std Y+q, Rr</code></h3>
+<p>Store Rr at the address Y plus q.</p>
+<ul>
+<li>Bit pattern: <code>10q0 qq1r rrrr 1qqq</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>std Y+3, r16</code></li>
+</ul>
+<p>Also Z+q.</p>
+
+<h3 id="i-sts-krr"><code>sts k, Rr</code></h3>
+<p>Store Rr at data address k.</p>
+<ul>
+<li>Bit pattern: <code>1001 001r rrrr 0000, then a second word holding the address</code>.</li>
+<li>Size: 2 words, 4 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>sts 0x0100, r16</code></li>
+</ul>
+<p>Two words long.</p>
+
+<h3 id="i-lpm"><code>lpm</code></h3>
+<p>Load r0 from program memory at the byte address in Z.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 1100 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 3.</li>
+<li>Example: <code>lpm</code></li>
+</ul>
+
+<h3 id="i-lpm-rdz"><code>lpm Rd, Z</code></h3>
+<p>Load Rd from program memory at the byte address in Z.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 0100</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 3.</li>
+<li>Example: <code>lpm r16, Z</code></li>
+</ul>
+<p>Z holds a byte address: twice the word address of a label.</p>
+
+<h3 id="i-lpm-rdzplus"><code>lpm Rd, Z+</code></h3>
+<p>Load Rd from program memory at the byte address in Z, then add 1 to Z.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 0101</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 3.</li>
+<li>Example: <code>lpm r16, Z+</code></li>
+</ul>
+
+<h3 id="i-spm"><code>spm</code></h3>
+<p>Write program memory (used by bootloaders).</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 1110 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: varies.</li>
+</ul>
+<p>This emulator does not model self-programming; spm does nothing.</p>
+
+<h3 id="i-in-rda"><code>in Rd, A</code></h3>
+<p>Read I/O register A into Rd.</p>
+<ul>
+<li>Bit pattern: <code>1011 0AAd dddd AAAA</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>in r16, 0x3F</code></li>
+</ul>
+<p>A is an I/O address from 0 to 63 (data address 0x20 to 0x5F).</p>
+
+<h3 id="i-out-arr"><code>out A, Rr</code></h3>
+<p>Write Rr to I/O register A.</p>
+<ul>
+<li>Bit pattern: <code>1011 1AAr rrrr AAAA</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>out 0x1E, r16</code></li>
+</ul>
+<p>A is an I/O address from 0 to 63.</p>
+
+<h3 id="i-push-rr"><code>push Rr</code></h3>
+<p>Store Rr at SP, then subtract 1 from SP.</p>
+<ul>
+<li>Bit pattern: <code>1001 001r rrrr 1111</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>push r16</code></li>
+</ul>
+
+<h3 id="i-pop-rd"><code>pop Rd</code></h3>
+<p>Add 1 to SP, then load Rd from there.</p>
+<ul>
+<li>Bit pattern: <code>1001 000d dddd 1111</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 2.</li>
+<li>Example: <code>pop r16</code></li>
+</ul>
+
+<h2 id="g-chip-control">Chip control</h2>
+<table>
+<caption>Chip control: summary</caption>
+<tr><th scope="col">Instruction</th><th scope="col">What it does</th><th scope="col">Flags</th><th scope="col">Cycles</th></tr>
+<tr><td><a href="#i-nop"><code>nop</code></a></td><td>Do nothing for one cycle.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-sleep"><code>sleep</code></a></td><td>Sleep until an interrupt, if SE in SMCR is set; otherwise do nothing.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-wdr"><code>wdr</code></a></td><td>Reset the watchdog timer.</td><td>none</td><td>1</td></tr>
+<tr><td><a href="#i-break"><code>break</code></a></td><td>Stop for a debugger. This emulator stops the run.</td><td>none</td><td>1</td></tr>
+</table>
+
+<h3 id="i-nop"><code>nop</code></h3>
+<p>Do nothing for one cycle.</p>
+<ul>
+<li>Bit pattern: <code>0000 0000 0000 0000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>nop</code></li>
+</ul>
+
+<h3 id="i-sleep"><code>sleep</code></h3>
+<p>Sleep until an interrupt, if SE in SMCR is set; otherwise do nothing.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 1000 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>sleep</code></li>
+</ul>
+
+<h3 id="i-wdr"><code>wdr</code></h3>
+<p>Reset the watchdog timer.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 1010 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+<li>Example: <code>wdr</code></li>
+</ul>
+
+<h3 id="i-break"><code>break</code></h3>
+<p>Stop for a debugger. This emulator stops the run.</p>
+<ul>
+<li>Bit pattern: <code>1001 0101 1001 1000</code>.</li>
+<li>Size: 1 word, 2 bytes.</li>
+<li>Flags changed: None.</li>
+<li>Cycles: 1.</li>
+</ul>
+
+<nav class="lessons" aria-label="Lessons">
+<p><a href="index.html">Back to the list of lessons</a></p>
+</nav>
+
+</body>
+</html>

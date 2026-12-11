@@ -5,6 +5,13 @@ An emulator, assembler, disassembler and debugger for the ATmega328P, the
 3.10+ with no dependencies, in the same style as the Intel 4004 emulator
 `i4004`. See [PLAN.md](PLAN.md) for the design and the phases of work.
 
+## Lessons
+
+The `docs` folder holds a tutorial written to work well with a screen
+reader: open [docs/index.html](docs/index.html) in a browser. It has a tour
+of the chip, line-by-line walkthroughs of `examples/hello.asm` and
+`examples/blink.asm`, and a reference for every instruction.
+
 ## Quick start
 
 ```
@@ -206,4 +213,8 @@ The tests include:
 - exhaustive flag checks against plain integer arithmetic;
 - C programs compiled with `avr-gcc` (in `tests/data/c`, with their
   `.hex` files checked in), whose output is compared with results worked
-  out independently. `tools/build_c_tests.py` rebuilds them.
+  out independently. `tools/build_c_tests.py` rebuilds them;
+- a check of every cycle count in the instruction reference against the
+  emulator. The reference page, `docs/opcodes.html`, is generated from
+  `atmega328p/reference.py` by `tools/make_opcodes_doc.py`, and a test
+  fails if the page is out of date.

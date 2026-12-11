@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meet the ATmega328P</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#bits">Skip to the lesson</a>
+
+<h1>Lesson 1: Meet the ATmega328P</h1>
+
+<p>Before you read a program, it helps to know what the program is
+talking to. This lesson is a tour of the inside of the chip. Nothing
+here needs to be memorised; come back to it whenever a later lesson
+mentions something you have not met.</p>
+
+<p>Topics covered in this lesson</p>
+<ul>
+<li>Bits, bytes and hex</li>
+<li>The 32 registers, and the pointer pairs X, Y and Z</li>
+<li>The three memories: flash, data memory and EEPROM</li>
+<li>Word addresses and byte addresses</li>
+<li>The status register and its flags</li>
+<li>The stack</li>
+<li>I/O registers, ports and pins</li>
+<li>Peripherals and interrupts</li>
+<li>Clock cycles</li>
+<li>How an assembly line becomes a 16-bit word</li>
+</ul>
+
+<h2 id="bits">Bits, Bytes and Hex</h2>
+
+<p>A bit is a single 0 or 1. Eight bits make a byte, which can hold a
+number from 0 to 255. The ATmega328P is an 8-bit chip: its registers
+hold one byte each, and its arithmetic works on one byte at a time.
+Bigger numbers are handled a byte at a time, the way you add long
+numbers on paper a column at a time.</p>
+
+<p>Programmers usually write bytes in hexadecimal, or hex: base 16,
+with the digits 0 to 9 and then A to F for ten to fifteen. Each hex
+digit stands for exactly 4 bits, so a byte is always two hex digits. In
+the assembler, hex numbers start with <code>0x</code>, so
+<code>0xFF</code> is 255 and <code>0x20</code> is 32. In accessible
+mode the emulator reads a byte as, for example, "hex 20, 32", giving
+both forms.</p>
+
+<p>The bits of a byte are numbered 0 to 7 from the right. Bit 0 is
+worth 1, bit 1 is worth 2, and so on up to bit 7, worth 128. When a
+lesson says "set bit 5", it means make bit 5 a 1, which adds 32.</p>
+
+<h2 id="registers">The Registers</h2>
+
+<p>The processor does its work in 32 registers, named r0 to r31. Each
+holds one byte. Arithmetic happens between registers: to add two
+numbers, you load them into registers and add one register to the
+other.</p>
+
+<p>The registers are not all alike:</p>
+<ul>
+<li>Only r16 to r31 can be loaded with a constant directly. The
+instruction <code>ldi r16, 42</code> works, but <code>ldi r5, 42</code>
+does not. The assembler tells you if you try.</li>
+<li>The last six registers pair up into three 16-bit pointers.
+<strong>X</strong> is r27 and r26, <strong>Y</strong> is r29 and r28,
+and <strong>Z</strong> is r31 and r30. The low byte is the
+even-numbered register, so r30 is called ZL (Z low) and r31 is ZH (Z
+high). A pointer holds a memory address, and instructions such as
+<code>ld r16, X</code> read memory at that address.</li>
+<li>Multiplying puts its 16-bit answer in r1 and r0.</li>
+</ul>
+
+<h2 id="memories">The Three Memories</h2>
+
+<p>The chip has three separate memories, each with its own
+addresses.</p>
+
+<h3 id="flash">Flash: the program</h3>
+
+<p>Flash holds the program, 32 kilobytes of it. It keeps its contents
+with the power off, which is why an Arduino still runs its sketch the
+next time you plug it in. Every instruction is 16 bits wide, one word,
+and a few take two words. So flash is organised as 16,384 words, and
+code addresses count words, not bytes. The program counter, which
+holds the address of the next instruction, counts words too.</p>
+
+<p>When the chip is switched on or reset, it starts at word address 0.</p>
+
+<h3 id="word-byte">Word addresses and byte addresses</h3>
+
+<p>Because code addresses count words, a label in your program is a
+word address. But you can also store data in flash, such as a message,
+and the instruction that reads it, <code>lpm</code>, counts bytes. Each
+word holds two bytes, so the byte address is twice the word address.
+That is why you will see <code>ldi ZL, low(2*message)</code>: it points
+Z at the first byte of the message.</p>
+
+<p>Inside each word the low byte comes first. The word hex E005 is
+stored as the byte 05 and then the byte E0. This is called
+little-endian order.</p>
+
+<p>The emulator always says which kind of address it means: "word hex
+0010" for flash and "data hex 0100" for data memory.</p>
+
+<h3 id="data">Data memory</h3>
+
+<p>Data memory is where the program keeps its variables. It runs from
+data address hex 0000 to hex 08FF, and it is shared out like this:</p>
+
+<table>
+<caption>The data memory map</caption>
+<tr><th scope="col">Data addresses</th><th scope="col">What is there</th></tr>
+<tr><td>hex 0000 to 001F</td><td>The 32 registers, r0 to r31. They can be
+read and written as memory too.</td></tr>
+<tr><td>hex 0020 to 005F</td><td>64 I/O registers, which control the
+peripherals and pins. The status register and stack pointer are here
+too.</td></tr>
+<tr><td>hex 0060 to 00FF</td><td>160 extended I/O registers, for the
+peripherals that did not fit in the first 64, such as the serial
+port.</td></tr>
+<tr><td>hex 0100 to 08FF</td><td>2 kilobytes (2048 bytes) of SRAM, for
+your variables and the stack.</td></tr>
+</table>
+
+<p>Data memory is lost when the power goes off. When the chip starts,
+the emulator fills it with zeros.</p>
+
+<h3 id="eeprom">EEPROM</h3>
+
+<p>EEPROM is a third memory, 1 kilobyte, that keeps its contents with
+the power off like flash, but which the program can change one byte at
+a time. It is the place for settings and counters that must survive a
+reset. Writing a byte takes 3.4 thousandths of a second, which is a long
+time for the chip, so a program starts the write and waits for it to
+finish. The emulator's <code>--eeprom</code> option keeps the EEPROM in
+a file between runs.</p>
+
+<h2 id="sreg">The Status Register and its Flags</h2>
+
+<p>After most arithmetic, the chip records facts about the result in
+the status register, SREG. Each fact is one bit, called a flag. Branch
+instructions test the flags to make decisions.</p>
+
+<table>
+<caption>The flags in SREG</caption>
+<tr><th scope="col">Bit</th><th scope="col">Name</th><th scope="col">Set when</th></tr>
+<tr><td>0</td><td>C, carry</td><td>An addition carried out of bit 7, or a
+subtraction needed to borrow. For unsigned numbers this means the
+answer did not fit.</td></tr>
+<tr><td>1</td><td>Z, zero</td><td>The result was zero.</td></tr>
+<tr><td>2</td><td>N, negative</td><td>Bit 7 of the result is 1.</td></tr>
+<tr><td>3</td><td>V, overflow</td><td>The answer did not fit as a signed
+number, from minus 128 to 127.</td></tr>
+<tr><td>4</td><td>S, sign</td><td>The true sign of a signed result, even
+when it overflowed. Signed branches such as <code>brlt</code> use
+it.</td></tr>
+<tr><td>5</td><td>H, half carry</td><td>A carry out of bit 3, used for
+decimal arithmetic.</td></tr>
+<tr><td>6</td><td>T, transfer bit</td><td>Set by the program with
+<code>bst</code> or <code>set</code>, to copy single bits.</td></tr>
+<tr><td>7</td><td>I, interrupt enable</td><td>Interrupts are allowed. See
+<a href="#peripherals">Peripherals and interrupts</a>.</td></tr>
+</table>
+
+<p>A comparison such as <code>cpi r16, 10</code> is a subtraction that
+keeps only the flags. If r16 was 10, the zero flag is set, and
+<code>breq</code>, branch if equal, will jump.</p>
+
+<h2 id="stack">The Stack</h2>
+
+<p>The stack is a pile of bytes at the top of SRAM, used for return
+addresses and for saving registers. The stack pointer, SP, holds the
+address of the next free byte. It starts at hex 08FF, the last byte of
+SRAM, and the stack grows downwards.</p>
+
+<ul>
+<li><code>push r16</code> stores r16 at SP and moves SP down one
+byte.</li>
+<li><code>pop r16</code> moves SP up one byte and loads r16 from
+there.</li>
+<li><code>call</code> and <code>rcall</code> push the 2-byte return
+address and jump to a subroutine; <code>ret</code> pops it and goes
+back.</li>
+</ul>
+
+<p>Programs usually set SP at the start, with four instructions you
+will see in Lesson 2. The ATmega328P already sets SP to hex 08FF when
+it starts, but older AVR chips did not, so setting it is a good
+habit.</p>
+
+<h2 id="io">I/O Registers, Ports and Pins</h2>
+
+<p>The chip talks to the outside world through pins, grouped into ports
+called B, C and D. Pin 5 of port B, called PB5, is wired to the LED on
+the Uno; Arduino calls it pin 13. Each port has three I/O
+registers:</p>
+
+<ul>
+<li><strong>DDRB</strong>, the data direction register. A 1 bit makes
+that pin an output.</li>
+<li><strong>PORTB</strong>. For an output pin, the level to drive: 1 for
+high (5 volts), 0 for low. For an input pin, a 1 turns on a pull-up
+resistor.</li>
+<li><strong>PINB</strong>. Reading it gives the level on each pin.
+Writing a 1 to a bit flips the matching PORTB bit, a quick way to
+toggle a pin.</li>
+</ul>
+
+<p>Every I/O register has two addresses. PORTB is data address hex 25,
+which is also I/O address hex 05, because the I/O registers start at
+data address hex 20. The fast instructions <code>in</code>,
+<code>out</code>, <code>sbi</code> and <code>cbi</code> take I/O
+addresses, and only reach the first 64 I/O registers. Registers beyond
+those, such as the serial port's <code>UDR0</code> at data address hex
+C6, need <code>lds</code> and <code>sts</code>, which take data
+addresses. The assembler's built-in names follow this rule, so
+<code>out PORTB, r16</code> and <code>sts UDR0, r16</code> both just
+work.</p>
+
+<h2 id="peripherals">Peripherals and Interrupts</h2>
+
+<p>Peripherals are helpers built into the chip that work alongside the
+processor. The emulator models these:</p>
+
+<ul>
+<li>The <strong>serial port</strong>, USART0, which sends and receives
+bytes one bit at a time. On the Uno it is wired to the USB connection,
+so it is how a program talks to your computer.</li>
+<li>Three <strong>timers</strong>, which count clock cycles. They can
+measure time, make regular interrupts, and drive pins on and off by
+themselves.</li>
+<li>The <strong>EEPROM</strong> controller.</li>
+<li>Pin-change and external interrupts, which notice when an input pin
+changes.</li>
+</ul>
+
+<p>An interrupt is a peripheral tapping the processor on the shoulder.
+When it happens, and the I flag is set, the chip finishes its current
+instruction, pushes the return address, clears the I flag, and jumps to
+a fixed address for that kind of interrupt, called its vector. The code
+there, an interrupt service routine, ends with <code>reti</code>, which
+returns and sets I again. The vectors are the first 52 words of flash,
+two words each, which is why programs start with a jump over them.</p>
+
+<h2 id="cycles">Clock Cycles</h2>
+
+<p>Everything the chip does is paced by its clock. On the Uno the clock
+runs at 16 million cycles a second, so one cycle lasts a sixteenth of a
+microsecond. Most instructions take one cycle. Jumps take two or three,
+reading memory takes two, and calls and returns take three or four.
+The <a href="opcodes.html">instruction reference</a> gives the count for
+each one, and the emulator counts every cycle, so its timings match a
+real chip.</p>
+
+<h2 id="encoding">How an Assembly Line Becomes a Word</h2>
+
+<p>The assembler turns each line into one or two 16-bit words. Each
+instruction has a fixed bit pattern, with spaces left for its operands.
+Here is <code>ldi r16, 0x05</code>. The pattern for <code>ldi</code>
+is:</p>
+
+<pre><code>1110 KKKK dddd KKKK</code></pre>
+
+<p>The 1110 at the start says "this is ldi". The K bits hold the
+constant, high nibble first, then low nibble at the end. The d bits
+hold the register, counted from r16, because <code>ldi</code> only works
+on r16 to r31. So r16 is 0000 and the constant 05 splits into 0000 and
+0101:</p>
+
+<pre><code>1110 0000 0000 0101   which is hex E005</code></pre>
+
+<p>A second example, <code>add r16, r17</code>. Its pattern is:</p>
+
+<pre><code>0000 11rd dddd rrrr</code></pre>
+
+<p>Here both registers take five bits, because <code>add</code> works on
+all 32 registers. The top bit of each is split off to the left. r16 is
+1 0000 and r17 is 1 0001:</p>
+
+<pre><code>0000 1111 0000 0001   which is hex 0F01</code></pre>
+
+<p>You never need to do this by hand; the listing shows the words for
+every line. To see a listing, type:</p>
+
+<pre><code>python -m atmega328p asm examples/hello.asm --listing --accessible</code></pre>
+
+<h2 id="try">Try It</h2>
+
+<p>The debugger lets you run a program one instruction at a time and
+hear what each one does. Start it with:</p>
+
+<pre><code>python -m atmega328p debug examples/hello.asm --accessible</code></pre>
+
+<p>Type <code>s</code> and press Enter to step one instruction. Type
+<code>r</code> to hear the registers, <code>h</code> for the list of
+commands and <code>q</code> to quit. The next lesson walks through this
+program properly.</p>
+
+<nav class="lessons" aria-label="Lessons">
+<p>Next: <a href="hello.html">Lesson 2: Hello from the Serial Port</a>.</p>
+<p><a href="index.html">Back to the list of lessons</a></p>
+</nav>
+
+</body>
+</html>

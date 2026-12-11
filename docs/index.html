@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATmega328P Lessons</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#lessons">Skip to the list of lessons</a>
+
+<h1>ATmega328P Lessons</h1>
+
+<p>The ATmega328P is the chip at the heart of the Arduino Uno. It is a
+whole computer on one chip: a processor, 32 kilobytes of flash memory
+for the program, 2 kilobytes of RAM for data, 1 kilobyte of EEPROM that
+keeps its contents with the power off, and a set of built-in helpers
+called peripherals, such as timers and a serial port. It runs 16
+million clock cycles a second on the Uno and works on 8 bits at a
+time.</p>
+
+<p>These lessons teach you to program that chip directly, in its own
+assembly language, with no Arduino library in between. You will read
+small programs line by line. You will see how each line turns into the
+16-bit words the chip runs, and what the chip does with every one of
+them. You run the programs on the emulator in this project, so you do
+not need a real chip, though everything here also works on a real
+Uno.</p>
+
+<h2 id="before">Before You Start</h2>
+
+<p>You need Python 3.10 or newer. Open a command prompt in the main
+folder of this project, the folder that has the <code>atmega328p</code>
+and <code>examples</code> folders in it. Check that the emulator works
+by typing this and pressing Enter:</p>
+
+<pre><code>python -m atmega328p run examples/hello.asm --accessible</code></pre>
+
+<p>The first line you hear should be:</p>
+
+<pre><code>Output: Hello from the ATmega328P!</code></pre>
+
+<p>After that the emulator says why the program stopped and what was
+left in the chip's registers and memory.</p>
+
+<div class="note">
+<p><strong>A note on screen readers.</strong> Every command in these
+lessons can take the <code>--accessible</code> option, which you can
+shorten to <code>-a</code>. It makes the emulator talk in short, plain
+sentences instead of packed columns of hex. If you want it on all the
+time, set the environment variable <code>ATMEGA328P_ACCESSIBLE</code>
+to <code>1</code>.</p>
+<p>Assembly code uses a lot of punctuation, such as commas, colons,
+semicolons and plus signs, so set your screen reader to read all
+punctuation while you work through these lessons. In the walkthroughs,
+each instruction has its own heading. Use your screen reader's heading
+key to move from one instruction to the next.</p>
+</div>
+
+<h2 id="lessons">The Lessons</h2>
+
+<ol>
+<li><a href="meet_the_328p.html">Meet the ATmega328P</a>. What is
+inside the chip: bytes and hex, the 32 registers, flash, RAM and
+EEPROM, the status flags, the stack, I/O registers, and how an assembly
+line becomes a 16-bit word. Read this one first.</li>
+<li><a href="hello.html">Hello from the Serial Port</a>. A line-by-line
+walkthrough of <code>examples/hello.asm</code>, which prints a message
+over the serial port, the same port the Arduino serial monitor
+uses.</li>
+<li><a href="blink.html">Blinking the LED with a Timer</a>. A
+line-by-line walkthrough of <code>examples/blink.asm</code>, which
+blinks the Uno's own LED using a hardware timer and an interrupt, while
+the main program does nothing at all.</li>
+</ol>
+
+<h2 id="reference">Reference</h2>
+
+<p><a href="opcodes.html">ATmega328P Instruction Reference</a>. Every
+instruction, grouped by what it does, with summary tables you can scan
+quickly and a detailed section for each one: its bit pattern, the flags
+it changes, its cycles and an example. Keep it open while you work
+through the lessons.</p>
+
+<p>The <code>README.md</code> file in the main folder lists every
+command-line option, the full assembly language syntax and the debugger
+commands. The lessons explain things as they come up, so you do not
+need to read the README first.</p>
+
+<p>For the full detail on any part of the chip, the manufacturer's
+documents are the ATmega328P data sheet and the AVR Instruction Set
+Manual, both from Microchip.</p>
+
+</body>
+</html>

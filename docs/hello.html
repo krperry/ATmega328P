@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hello from the Serial Port</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#what">Skip to the lesson</a>
+
+<h1>Lesson 2: Hello from the Serial Port</h1>
+
+<p>The first program on a new chip usually says hello. On the
+ATmega328P, the natural place to say it is the serial port, the same
+port the Arduino serial monitor listens to. In this lesson you will
+walk through <code>examples/hello.asm</code> one line at a time. You
+will see the words each line becomes and what the chip does when it
+runs them.</p>
+
+<p>Topics covered in this lesson</p>
+<ul>
+<li>The reset vector and the jump over the vector table</li>
+<li>Setting up the stack</li>
+<li>Setting the serial port's speed and turning it on</li>
+<li>Reading a message out of flash with <code>lpm</code> and the Z
+pointer</li>
+<li>Testing for zero and branching with <code>breq</code></li>
+<li>Calling a subroutine with <code>rcall</code> and <code>ret</code></li>
+<li>Waiting for hardware by polling a flag</li>
+<li>Stopping a chip that has no stop instruction</li>
+</ul>
+
+<h2 id="what">What the Program Does</h2>
+
+<p>Run it first, so you know what you are aiming for:</p>
+
+<pre><code>python -m atmega328p run examples/hello.asm --accessible</code></pre>
+
+<p>You will hear:</p>
+
+<pre><code>Output: Hello from the ATmega328P!</code></pre>
+
+<p>Then the emulator tells you the program stopped because it jumped to
+itself, at word hex 0015, the label <code>done</code>. It also says the
+serial port sent 28 bytes at 9615 baud. The run took 465,952 cycles,
+about 29 thousandths of a second on a real chip.</p>
+
+<p>The program does four things. It sets up the stack. It sets up the
+serial port. It walks through a message stored in flash, one byte at a
+time, sending each byte to the serial port. And it stops when it
+reaches a byte of 0, which marks the end of the message.</p>
+
+<h2 id="serial">How the Serial Port Sends a Byte</h2>
+
+<p>The serial port sends a byte one bit at a time down a single wire.
+Each byte becomes a frame of 10 bits: a start bit, the 8 data bits, and
+a stop bit. The speed is measured in baud, bits per second. At 9600
+baud a frame takes just over a thousandth of a second, which for a chip
+doing 16 million cycles a second is a very long time: about 16,640
+cycles.</p>
+
+<p>So the program cannot just send bytes as fast as it likes. The port
+has a one-byte waiting area, the data register <code>UDR0</code>. When
+the program writes a byte there, the port moves it into its shift
+register and starts sending it, and the waiting area is free again for
+one more byte. A flag called <code>UDRE0</code>, "data register empty",
+in the register <code>UCSR0A</code>, says whether there is room. Before
+sending each byte, the program waits until that flag is 1.</p>
+
+<h2 id="source">The Whole Program</h2>
+
+<p>Here is the listing the assembler makes. Each line shows the word
+address, the instruction words, and the source. The comments are left
+out to keep it short.</p>
+
+<pre tabindex="0"><code>0000  C000            rjmp  reset
+0001  E008     reset: ldi   r16, high(RAMEND)
+0002  BF0E            out   SPH, r16
+0003  EF0F            ldi   r16, low(RAMEND)
+0004  BF0D            out   SPL, r16
+0005  E000            ldi   r16, high(UBRR)
+0006  9300 00C5       sts   UBRR0H, r16
+0008  E607            ldi   r16, low(UBRR)
+0009  9300 00C4       sts   UBRR0L, r16
+000B  E008            ldi   r16, (1 &lt;&lt; TXEN0)
+000C  9300 00C1       sts   UCSR0B, r16
+000E  E3EA            ldi   ZL, low(2*message)
+000F  E0F0            ldi   ZH, high(2*message)
+0010  9105     next:  lpm   r16, Z+
+0011  2300            tst   r16
+0012  F011            breq  done
+0013  D002            rcall putc
+0014  CFFB            rjmp  next
+0015  CFFF     done:  rjmp  done
+0016  9110 00C0 putc: lds   r17, UCSR0A
+0018  FF15            sbrs  r17, UDRE0
+0019  CFFC            rjmp  putc
+001A  9300 00C6       sts   UDR0, r16
+001C  9508            ret
+001D  6548 6C6C ... message: .db "Hello from the ATmega328P!", 13, 10, 0</code></pre>
+
+<p>To get the same listing yourself, type:</p>
+
+<pre><code>python -m atmega328p asm examples/hello.asm --listing --accessible</code></pre>
+
+<p>The whole program, message included, is 44 words, 88 bytes.</p>
+
+<h2 id="constants">Before the Code: Constants</h2>
+
+<p>The file starts with <code>.include "m328Pdef.inc"</code>. On a real
+Atmel assembler, that file defines the names of all the chip's
+registers and bits, such as <code>PORTB</code> and <code>TXEN0</code>.
+This assembler has those names built in, so the line is accepted and
+does nothing, but keeping it means the program also builds with
+Microchip's tools.</p>
+
+<p>Then come three constants. They make no code; they are just names
+for numbers.</p>
+
+<pre><code>.equ    F_CPU = 16000000
+.equ    BAUD  = 9600
+.equ    UBRR  = F_CPU / (16 * BAUD) - 1</code></pre>
+
+<p>The serial port divides the clock down to make its bit rate. It
+needs a divider value in the register pair UBRR0, and the data sheet
+gives the formula: clock divided by 16 times the baud rate, minus 1.
+For 16 MHz and 9600 baud that is 104 minus 1, which is 103. The
+assembler works with whole numbers, so the result is exact enough: the
+real rate is 9615 baud, 0.16 percent fast, which serial ports happily
+accept. That is the 9615 the emulator reports.</p>
+
+<h2 id="part1">Part 1: Starting Up</h2>
+
+<h3 id="l0000">Word 0000: rjmp reset</h3>
+
+<p>Word: hex C000.</p>
+
+<p>When the chip resets it starts at word 0. Word 0 is the reset
+vector, the first of the 26 interrupt vectors. The words after it
+belong to the other vectors, so a program normally jumps over them
+straight away. This program uses no interrupts, so <code>reset</code>
+happens to be the very next word, and the jump goes nowhere new. It is
+still good practice: add an interrupt later and the program will not
+break.</p>
+
+<p><code>rjmp</code> is a relative jump. Its 12-bit offset is counted
+from the next instruction, here 0, meaning "carry on at word 0001". It
+takes 2 cycles.</p>
+
+<h3 id="l0001">Word 0001: reset: ldi r16, high(RAMEND)</h3>
+
+<p>Word: hex E008.</p>
+
+<p><code>RAMEND</code> is the last address of SRAM, hex 08FF.
+<code>high()</code> takes its high byte, hex 08, and <code>ldi</code>
+loads that into r16. The label <code>reset</code> names this word.</p>
+
+<h3 id="l0002">Word 0002: out SPH, r16</h3>
+
+<p>Word: hex BF0E.</p>
+
+<p><code>out</code> writes a register to an I/O register. SPH is the
+high byte of the stack pointer, at I/O address hex 3E. The stack
+pointer now starts with hex 08.</p>
+
+<h3 id="l0003">Word 0003: ldi r16, low(RAMEND)</h3>
+
+<p>Word: hex EF0F. Loads the low byte of RAMEND, hex FF, into r16.</p>
+
+<h3 id="l0004">Word 0004: out SPL, r16</h3>
+
+<p>Word: hex BF0D.</p>
+
+<p>Writes the low byte of the stack pointer. SP is now hex 08FF, the
+top of SRAM. On the ATmega328P this is already its value after a reset,
+so in accessible trace mode you will hear "nothing changed" for these
+two <code>out</code> instructions. They matter on other AVR chips, and
+after a jump to address 0 that is not a real reset.</p>
+
+<h2 id="part2">Part 2: Setting Up the Serial Port</h2>
+
+<h3 id="l0005">Word 0005: ldi r16, high(UBRR)</h3>
+
+<p>Word: hex E000. UBRR is 103, so its high byte is 0.</p>
+
+<h3 id="l0006">Word 0006: sts UBRR0H, r16</h3>
+
+<p>Words: hex 9300, then hex 00C5.</p>
+
+<p>UBRR0H is the high byte of the divider, at data address hex C5. That
+is beyond the reach of <code>out</code>, so the program uses
+<code>sts</code>, store direct to data space. <code>sts</code> is two
+words long: the second word is the address. It takes 2 cycles.</p>
+
+<h3 id="l0008">Word 0008: ldi r16, low(UBRR)</h3>
+
+<p>Word: hex E607. The low byte of 103 is 103, hex 67.</p>
+
+<h3 id="l0009">Word 0009: sts UBRR0L, r16</h3>
+
+<p>Words: hex 9300, then hex 00C4. The divider is now 103.</p>
+
+<h3 id="l000B">Word 000B: ldi r16, (1 &lt;&lt; TXEN0)</h3>
+
+<p>Word: hex E008.</p>
+
+<p>TXEN0, transmitter enable, is bit 3 of the register UCSR0B. The
+expression <code>1 &lt;&lt; TXEN0</code> means 1 shifted left 3 places,
+which is 8: a byte with only bit 3 set. This way of building a bit mask
+from bit names is used everywhere in AVR code.</p>
+
+<h3 id="l000C">Word 000C: sts UCSR0B, r16</h3>
+
+<p>Words: hex 9300, then hex 00C1.</p>
+
+<p>Turns on the transmitter. The frame format, 8 data bits, no parity
+and 1 stop bit, is already the chip's default, so nothing else needs
+setting. On a real Uno the TX pin, PD1, now belongs to the serial
+port.</p>
+
+<h2 id="part3">Part 3: Walking Through the Message</h2>
+
+<h3 id="l000E">Word 000E: ldi ZL, low(2*message)</h3>
+
+<p>Word: hex E3EA.</p>
+
+<p>The message starts at word hex 001D. <code>lpm</code> reads flash by
+byte address, so the program doubles it: byte hex 003A. ZL, which is
+r30, gets the low byte, hex 3A.</p>
+
+<h3 id="l000F">Word 000F: ldi ZH, high(2*message)</h3>
+
+<p>Word: hex E0F0. ZH, r31, gets the high byte, 0. Z now points at the
+H of Hello.</p>
+
+<h3 id="l0010">Word 0010: next: lpm r16, Z+</h3>
+
+<p>Word: hex 9105.</p>
+
+<p><code>lpm</code>, load program memory, reads the byte at the address
+in Z into r16. The plus means Z then goes up by 1, ready for the next
+byte. It takes 3 cycles. The first time round, r16 becomes hex 48, the
+letter H. The label <code>next</code> marks the top of the loop.</p>
+
+<h3 id="l0011">Word 0011: tst r16</h3>
+
+<p>Word: hex 2300.</p>
+
+<p><code>tst</code> sets the flags from r16 without changing it. It is
+really <code>and r16, r16</code>, which is why its word looks like an
+<code>and</code>. If r16 is 0, the zero flag is set.</p>
+
+<h3 id="l0012">Word 0012: breq done</h3>
+
+<p>Word: hex F011.</p>
+
+<p>Branch if equal: if the zero flag is set, jump to
+<code>done</code>. "Equal" because after a compare, zero means the two
+values were the same. The offset is 2 words, counted from the next
+instruction: 13 plus 2 is 15, the address of <code>done</code>. Takes
+1 cycle if it does not branch and 2 if it does. For every letter the
+branch is not taken and the program goes on.</p>
+
+<h3 id="l0013">Word 0013: rcall putc</h3>
+
+<p>Word: hex D002.</p>
+
+<p>Relative call. It pushes the return address, word hex 0014, onto
+the stack as two bytes, and jumps to <code>putc</code> at word hex
+0016. Takes 3 cycles. The subroutine sends the byte in r16.</p>
+
+<h3 id="l0014">Word 0014: rjmp next</h3>
+
+<p>Word: hex CFFB.</p>
+
+<p>Back to the top of the loop for the next byte. The offset is minus
+5: 15 minus 5 is 10, the address of <code>next</code>. In the word,
+minus 5 is written in two's complement, hex FFB.</p>
+
+<h3 id="l0015">Word 0015: done: rjmp done</h3>
+
+<p>Word: hex CFFF.</p>
+
+<p>The AVR has no instruction to stop. A program that has finished
+jumps to itself forever; offset minus 1 means "this same word". The
+emulator notices that nothing could ever get the program out of this
+loop, because no interrupts are enabled, and stops the run. Before it
+does, it lets the serial port finish sending the last bytes, just as
+the real chip would carry on sending while it loops.</p>
+
+<h2 id="part4">Part 4: The putc Subroutine</h2>
+
+<h3 id="l0016">Word 0016: putc: lds r17, UCSR0A</h3>
+
+<p>Words: hex 9110, then hex 00C0.</p>
+
+<p>Load direct from data space: r17 gets the serial port's status
+register UCSR0A. Its bit 5 is UDRE0, data register empty.</p>
+
+<h3 id="l0018">Word 0018: sbrs r17, UDRE0</h3>
+
+<p>Word: hex FF15.</p>
+
+<p>Skip if bit in register is set: if bit 5 of r17 is 1, skip the next
+instruction. So when the port has room, the program skips the
+<code>rjmp</code> and goes on to send.</p>
+
+<h3 id="l0019">Word 0019: rjmp putc</h3>
+
+<p>Word: hex CFFC.</p>
+
+<p>The port has no room yet, so go back and check again. This three
+instruction loop is called polling. It is where the program spends
+almost all of its time: of the 276,163 instructions the run takes,
+nearly all are these three, waiting for a frame to finish.</p>
+
+<h3 id="l001A">Word 001A: sts UDR0, r16</h3>
+
+<p>Words: hex 9300, then hex 00C6.</p>
+
+<p>Writes the byte to UDR0, the data register, and the port starts
+sending it.</p>
+
+<h3 id="l001C">Word 001C: ret</h3>
+
+<p>Word: hex 9508.</p>
+
+<p>Return: pops the two-byte return address, word hex 0014, and goes
+back there. Takes 4 cycles.</p>
+
+<h2 id="part5">Part 5: The Message</h2>
+
+<h3 id="l001D">Word 001D: message: .db "Hello from the ATmega328P!", 13, 10, 0</h3>
+
+<p><code>.db</code> stores bytes rather than instructions. The text is
+26 bytes, then come 13 and 10, carriage return and line feed, which end
+a line on a serial terminal, and finally the 0 that marks the end. That
+is 29 bytes. Flash is made of words, so the assembler packs two bytes
+into each word, low byte first, and adds one zero byte to fill the last
+word: 15 words in all.</p>
+
+<p>The first word is hex 6548: the low byte, hex 48, is H, and the high
+byte, hex 65, is e.</p>
+
+<h2 id="experiment">Things to Try</h2>
+
+<ul>
+<li>Change the message and run the program again.</li>
+<li>Step through the program in the debugger with
+<code>python -m atmega328p debug examples/hello.asm -a</code>. Set a
+breakpoint on <code>putc</code> with <code>b putc</code>, then type
+<code>c</code> to run to it and <code>r</code> to see r16.</li>
+<li>Run with <code>--trace --accessible</code> to hear every step. Add
+<code>--time 0.002</code> to stop after 2 thousandths of a second;
+there are a lot of polling steps.</li>
+<li>Change BAUD to 115200 and run again. The program gets much faster,
+but the divider is now 7 and the real rate is 125,000 baud, 8.5 percent
+fast, too far off for a real serial monitor. The fix is the U2X0 bit
+in UCSR0A, double-speed mode, which divides by 8 instead of 16. With it
+set and a divider of 16, the rate is 117,647 baud, 2.1 percent off,
+which works.</li>
+</ul>
+
+<nav class="lessons" aria-label="Lessons">
+<p>Previous: <a href="meet_the_328p.html">Lesson 1: Meet the ATmega328P</a>.</p>
+<p>Next: <a href="blink.html">Lesson 3: Blinking the LED with a Timer</a>.</p>
+<p><a href="index.html">Back to the list of lessons</a></p>
+</nav>
+
+</body>
+</html>
