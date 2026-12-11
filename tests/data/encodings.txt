@@ -1,0 +1,116 @@
+# Reference encodings, worked out by hand from the bit patterns in the
+# AVR Instruction Set Manual (not produced by this project's assembler).
+# Each line: source | expected words in hex.  Every line is assembled on
+# its own at word address 0, so PC-relative targets are relative to 0.
+nop                 | 0000
+movw r16, r18       | 0189
+movw r17:r16, r19:r18 | 0189
+muls r16, r17       | 0201
+mulsu r16, r17      | 0301
+fmul r16, r17       | 0309
+fmuls r16, r17      | 0381
+fmulsu r16, r17     | 0389
+cpc r1, r2          | 0412
+sbc r24, r25        | 0B89
+add r0, r31         | 0E0F
+add r31, r0         | 0DF0
+lsl r24             | 0F88
+cpse r3, r4         | 1034
+cp r24, r22         | 1786
+sub r16, r17        | 1B01
+adc r25, r1         | 1D91
+rol r24             | 1F88
+and r24, r25        | 2389
+tst r24             | 2388
+eor r1, r1          | 2411
+clr r1              | 2411
+or r24, r25         | 2B89
+mov r30, r24        | 2FE8
+cpi r24, 0x0A       | 308A
+sbci r25, 0xFF      | 4F9F
+subi r24, 0x30      | 5380
+subi r24, -1        | 5F8F
+ori r16, 0x20       | 6200
+sbr r16, 0x20       | 6200
+andi r16, 0x0F      | 700F
+cbr r16, 0xF0       | 700F
+ldi r16, 0xFF       | EF0F
+ser r16             | EF0F
+ldi r31, 0x12       | E1F2
+ld r24, Z           | 8180
+ld r24, Y           | 8188
+ldd r24, Y+1        | 8189
+ldd r24, Z+63       | AD87
+std Y+2, r24        | 838A
+st Z, r1            | 8210
+st Y, r1            | 8218
+lds r24, 0x0100     | 9180 0100
+ld r24, Z+          | 9181
+ld r24, -Z          | 9182
+lpm r24, Z          | 9184
+lpm r24, Z+         | 9185
+ld r24, Y+          | 9189
+ld r24, -Y          | 918A
+ld r24, X           | 918C
+ld r24, X+          | 918D
+ld r24, -X          | 918E
+pop r28             | 91CF
+sts 0x00C6, r24     | 9380 00C6
+st X+, r1           | 921D
+st -Y, r24          | 938A
+st Z+, r0           | 9201
+push r28            | 93CF
+com r24             | 9580
+neg r24             | 9581
+swap r24            | 9582
+inc r24             | 9583
+asr r24             | 9585
+lsr r24             | 9586
+ror r24             | 9587
+dec r24             | 958A
+sec                 | 9408
+clc                 | 9488
+sei                 | 9478
+cli                 | 94F8
+set                 | 9468
+clt                 | 94E8
+bset 1              | 9418
+bclr 1              | 9498
+ijmp                | 9409
+icall               | 9509
+ret                 | 9508
+reti                | 9518
+sleep               | 9588
+break               | 9598
+wdr                 | 95A8
+lpm                 | 95C8
+spm                 | 95E8
+jmp 0x0034          | 940C 0034
+call 0x1234         | 940E 1234
+jmp 0x3FFF          | 940C 3FFF
+adiw r24, 1         | 9601
+adiw r31:r30, 63    | 96FF
+sbiw r26, 5         | 9715
+sbiw X, 5           | 9715
+cbi 0x05, 5         | 982D
+sbic 0x09, 2        | 994A
+sbi 0x04, 5         | 9A25
+sbis 0x1F, 7        | 9BFF
+mul r24, r22        | 9F86
+in r24, 0x3F        | B78F
+out 0x3F, r0        | BE0F
+out 0x05, r16       | B905
+out PORTB, r16      | B905
+in r16, PIND        | B109
+sts UDR0, r24       | 9380 00C6
+rjmp PC             | CFFF
+rjmp PC+1           | C000
+rcall PC+2          | D001
+breq PC+2           | F009
+brne PC             | F7F9
+brcs PC+64          | F1F8
+brge PC+1           | F404
+bld r0, 7           | F807
+bst r31, 0          | FBF0
+sbrc r24, 3         | FD83
+sbrs r24, 7         | FF87
