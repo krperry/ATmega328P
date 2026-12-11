@@ -107,6 +107,51 @@ class Commands(unittest.TestCase):
         self.assertIn("bootloader", err)
 
 
+class SerialAndPins(unittest.TestCase):
+    def test_hello_serial(self):
+        code, out, err = run_cli("run", str(EXAMPLES / "hello.asm"))
+        self.assertEqual(out, "Hello from the ATmega328P!\r\n")
+        self.assertIn("serial: 28 bytes sent at 9615 baud", err)
+
+    def test_echo_input(self):
+        _, out, _ = run_cli("run", str(EXAMPLES / "echo.asm"), "-q",
+                            "--input", "abc, xyz.\\n")
+        self.assertEqual(out, "ABC, XYZ.\n")
+
+    def test_accessible_serial(self):
+        _, out, err = run_cli("-a", "run", str(EXAMPLES / "hello.asm"))
+        self.assertEqual(out, "Output: Hello from the ATmega328P!\n")
+        self.assertIn("Serial port sent 28 bytes at 9615 baud.", err)
+
+    def test_pins_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.asm"
+            path.write_text("sbi DDRB, 5\nsbi PORTB, 5\nh: rjmp h\n")
+            _, out, err = run_cli("run", str(path), "--pins")
+            self.assertIn("PB5 (LED) -> low", out)
+            self.assertIn("PB5 (LED) -> high", out)
+            self.assertIn("outputs: PB5=1", err)
+            _, out, _ = run_cli("-a", "run", str(path), "--pins", "-q")
+            self.assertIn("Pin PB5, the Uno's LED, Arduino pin 13, went high at "
+                          "0.000000 seconds.", out)
+
+    def test_input_pin_option(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.asm"
+            path.write_text("in r16, PIND\nh: rjmp h\n")
+            _, _, err = run_cli("run", str(path), "--pin", "PD2=1", "--pin", "PD7")
+            self.assertIn("R16-R23: 84", err)
+
+    def test_eeprom_file(self):
+        hex_file = str(Path(__file__).parent / "data" / "c" / "eeprom.hex")
+        with tempfile.TemporaryDirectory() as tmp:
+            eep = str(Path(tmp) / "store.eep")
+            _, out, _ = run_cli("run", hex_file, "-q", "--eeprom", eep)
+            self.assertEqual(out, "run 1, word ''\n")
+            _, out, _ = run_cli("run", hex_file, "-q", "--eeprom", eep)
+            self.assertEqual(out, "run 2, word 'avr'\n")
+
+
 class Debugger(unittest.TestCase):
     def test_session(self):
         script = "\n".join([
@@ -133,6 +178,14 @@ class Debugger(unittest.TestCase):
             _, out, _ = run_cli("debug", str(path), stdin="s\ns\nfin\nq\n")
             self.assertIn("-- returned", out)
             self.assertIn("next 0001  ldi r17, 0x01", out)
+
+    def test_pin_and_send(self):
+        _, out, _ = run_cli("debug", str(EXAMPLES / "echo.asm"),
+                            stdin="pin PD2 1\npin\nsend hi.\\n\nc\nq\n")
+        self.assertIn("PD2: input 1", out)
+        self.assertIn("port D: pins=04", out)
+        self.assertIn("queued 4 bytes", out)
+        self.assertIn("HI.", out)
 
     def test_accessible_session(self):
         _, out, _ = run_cli("-a", "debug", str(EXAMPLES / "hello_debug.asm"),

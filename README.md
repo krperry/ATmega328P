@@ -8,11 +8,12 @@ An emulator, assembler, disassembler and debugger for the ATmega328P, the
 ## Quick start
 
 ```
-python -m atmega328p run examples/hello_debug.asm --debug-console
-python -m atmega328p run examples/hello_debug.asm --trace     # each step
-python -m atmega328p debug examples/hello_debug.asm           # debugger
-python -m atmega328p asm examples/hello_debug.asm -l          # .hex + listing
-python -m atmega328p disasm examples/hello_debug.hex
+python -m atmega328p run examples/hello.asm               # serial output
+python -m atmega328p run examples/echo.asm --input "hi.\n"
+python -m atmega328p run examples/hello.asm --trace       # each step
+python -m atmega328p debug examples/hello.asm             # debugger
+python -m atmega328p asm examples/hello.asm -l            # .hex + listing
+python -m atmega328p disasm examples/hello.hex
 ```
 
 `run`, `debug` and `disasm` accept `.asm` source (assembled on the fly),
@@ -27,16 +28,46 @@ Run options:
 
 | Option | Meaning |
 | --- | --- |
-| `--debug-console` | print bytes written to GPIOR0 (an emulator feature; a real chip just stores them) |
+| `--input TEXT` | serial input for the program (`\n` for a new line) |
+| `--input-file FILE` | serial input from a file |
+| `--pin PD2=0` | drive an input pin (repeatable; `--pin PD2` means high) |
+| `--pins` | report every change on an output pin, with its time |
+| `--eeprom FILE` | load EEPROM from FILE if it exists and save it afterwards (`.eep`/`.hex` for Intel HEX, otherwise raw bytes) |
+| `--debug-console` | also print bytes written to GPIOR0 (an emulator feature; a real chip just stores them) |
 | `--max-cycles N` | stop after N cycles (default 100 million) |
 | `--clock HZ` | clock used for timing reports (default 16 MHz) |
 | `-t`, `--trace` | print every instruction to stderr |
 | `-q`, `--quiet` | skip the final register and memory dump |
 | `-a`, `--accessible` | screen-reader friendly output (see below) |
 
+Whatever the program sends on the serial port is printed. When the
+program stops, the summary also reports the baud rate it used, its
+output pins and any EEPROM writes.
+
 The AVR has no HALT instruction. The emulator stops on `BREAK`, on a
 jump to itself (`done: rjmp done`) when no interrupt could ever leave the
 loop, and on `SLEEP` when nothing could wake the chip.
+
+## What is emulated
+
+- **CPU:** every ATmega328P instruction, with exact cycle counts, all
+  SREG flags, the stack and the memory-mapped register file.
+- **Ports B, C and D:** DDRx, PORTx and PINx, pull-ups (and the PUD
+  bit), writing PINx to toggle, and the INT0/INT1 and pin-change
+  interrupts.
+- **USART0:** transmit and receive with real frame timing (start, data,
+  parity and stop bits at the programmed baud rate), the UDRE0, TXC0 and
+  RXC0 flags and their interrupts.
+- **EEPROM:** reads, and timed writes (3.4 ms) with the EEMPE/EEPE
+  sequence, the three programming modes and the EE_READY interrupt.
+- **Interrupts:** the vector table, priorities, the 4-cycle response,
+  one instruction after `SEI` and after `RETI` before the next
+  interrupt, and `SLEEP` waking on an interrupt.
+
+Peripherals are event-driven: the emulator jumps straight to the next
+event (a byte finishing, an EEPROM write completing) instead of
+ticking every cycle, so sleeping and waiting programs run fast. It
+manages about a million instructions a second.
 
 ## Accessible output
 
@@ -103,18 +134,46 @@ them, `w <addr>` toggle a watchpoint on writes to a data address, `r`
 registers, `m [addr] [n]` data memory, `io [all]` I/O registers,
 `e [addr] [n]` EEPROM, `u [addr] [n]` disassemble, `reset`, `q` quit.
 
+Board-level commands: `pin` shows the ports, `pin PD2 1` drives an
+input (`0`, `1` or `float`), and `send text` queues serial input.
+
+## Running on real hardware
+
+Programs built by this assembler are real AVR machine code, and the
+`.hex` files can be flashed to a chip. On an Arduino Uno, over USB:
+
+```
+python -m atmega328p asm examples/hello.asm --target uno
+avrdude -p m328p -c arduino -P COM3 -b 115200 -U flash:w:examples/hello.hex
+```
+
+Then open a serial monitor at 9600 baud. Things to know:
+
+- The Uno's bootloader takes the top 512 bytes of flash, so a program
+  must end below byte address 0x7E00. `asm --target uno` checks this.
+- The examples' delays and baud rates assume the Uno's 16 MHz clock. A
+  bare chip on its internal 8 MHz or 1 MHz clock needs other values.
+- The `--debug-console` (GPIOR0) does nothing on a real chip; use the
+  serial port instead.
+- A bare chip also needs its fuses set once with a programmer. An Uno
+  comes ready.
+
 ## Library use
 
 ```python
-from atmega328p import ATmega328P, assemble
+from atmega328p import assemble
+from atmega328p.board import Board
 
-prog = assemble(open("examples/hello_debug.asm").read())
-cpu = ATmega328P()
-cpu.load(prog.binary())
-cpu.on_debug_write = lambda b: print(chr(b), end="")
-cpu.run()
-print(cpu.r[16], cpu.sreg, cpu.cycles)
+board = Board()                         # CPU plus peripherals
+board.cpu.load(assemble(open("examples/echo.asm").read()).binary())
+board.usart.on_transmit = lambda b: print(chr(b), end="")
+board.usart.feed(b"hello.\n")
+board.gpio.set_input("D", 2, 1)
+board.cpu.run()
+print(board.cpu.r[16], board.cpu.sreg, board.cpu.cycles)
 ```
+
+`atmega328p.ATmega328P` is the bare CPU without peripherals.
 
 ## Tests
 
@@ -122,7 +181,13 @@ print(cpu.r[16], cpu.sreg, cpu.cycles)
 python -m unittest discover -s tests
 ```
 
-The tests include a reference file of instruction encodings worked out
-by hand from the AVR Instruction Set Manual, a disassemble and
-reassemble round trip over every opcode, and exhaustive flag checks
-against plain integer arithmetic.
+The tests include:
+
+- a reference file of instruction encodings worked out by hand from the
+  AVR Instruction Set Manual, and confirmed against GNU `avr-as` by
+  `tools/check_encodings.py`;
+- a disassemble and reassemble round trip over every opcode;
+- exhaustive flag checks against plain integer arithmetic;
+- C programs compiled with `avr-gcc` (in `tests/data/c`, with their
+  `.hex` files checked in), whose output is compared with results worked
+  out independently. `tools/build_c_tests.py` rebuilds them.

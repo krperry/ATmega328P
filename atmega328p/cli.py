@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
 
 from . import decoder, describe, intelhex
 from .assembler import AsmError, Program, assemble_file
+from .board import Board
 from .cpu import ATmega328P, CPUError
 from .intelhex import HexError
 from .registers import CLOCK_HZ, FLASH_WORDS, SRAM_START, UNO_BOOTLOADER_BYTE
@@ -95,6 +97,16 @@ class Console:
         elif ch != "\r":
             self.pending += ch
 
+    def message(self, line: str) -> None:
+        """Print a line of our own (such as a pin change) between chip output."""
+        if self.accessible:
+            self.flush()
+        elif self.text and not self.text.endswith("\n"):
+            self.stream.write("\n")
+            self.text += "\n"
+        self.stream.write(line + "\n")
+        self.stream.flush()
+
     def flush(self) -> None:
         if self.accessible:
             if self.pending:
@@ -106,17 +118,71 @@ class Console:
         self.stream.flush()
 
 
-def make_cpu(loaded: Loaded, args) -> tuple[ATmega328P, Console | None]:
-    cpu = ATmega328P(clock_hz=getattr(args, "clock", CLOCK_HZ))
+PIN_RE = re.compile(r"P([BCD])([0-7])$", re.I)
+
+
+def parse_pin(name: str) -> tuple[str, int]:
+    m = PIN_RE.match(name.strip())
+    if not m:
+        raise ValueError(f"'{name}' is not a pin name such as PB5 or PD2")
+    return m.group(1).upper(), int(m.group(2))
+
+
+def pin_event_text(port: str, bit: int, level: int, cpu, accessible: bool) -> str:
+    if accessible:
+        return (f"Pin {describe.pin_text(port, bit)}, went {'high' if level else 'low'} "
+                f"at {cpu.elapsed:.6f} seconds.")
+    note = " (LED)" if (port, bit) == ("B", 5) else ""
+    return f"[{cpu.elapsed:12.6f} s] P{port}{bit}{note} -> {'high' if level else 'low'}"
+
+
+def make_board(loaded: Loaded, args) -> tuple[Board, Console]:
+    board = Board(clock_hz=getattr(args, "clock", CLOCK_HZ))
+    cpu = board.cpu
     for a, w in loaded.flash.items():
         cpu.flash[a] = w
-    for a, b in loaded.eeprom.items():
-        cpu.eeprom[a] = b
-    console = None
+    eeprom_file = getattr(args, "eeprom", None)
+    if eeprom_file and Path(eeprom_file).exists():
+        load_eeprom(cpu, Path(eeprom_file))
+    else:
+        for a, b in loaded.eeprom.items():
+            cpu.eeprom[a] = b
+    acc = is_accessible(args)
+    console = Console(accessible=acc)
+    board.usart.on_transmit = console.write
     if getattr(args, "debug_console", False):
-        console = Console(accessible=is_accessible(args))
         cpu.on_debug_write = console.write
-    return cpu, console
+    if getattr(args, "pins", False):
+        board.gpio.on_output = lambda port, bit, level, c: console.message(
+            pin_event_text(port, bit, level, c, acc))
+    for spec in getattr(args, "pin", None) or []:
+        name, _, value = spec.partition("=")
+        port, bit = parse_pin(name)
+        board.gpio.set_input(port, bit, int(value, 0) if value else 1)
+    text = getattr(args, "input", None)
+    if text:
+        board.usart.feed(text.encode("latin-1").decode("unicode_escape").encode("latin-1"))
+    infile = getattr(args, "input_file", None)
+    if infile:
+        board.usart.feed(Path(infile).read_bytes())
+    return board, console
+
+
+def load_eeprom(cpu, path: Path) -> None:
+    if path.suffix.lower() in (".eep", ".hex"):
+        cells = intelhex.parse(path.read_text())
+    else:
+        cells = dict(enumerate(path.read_bytes()))
+    for a, b in cells.items():
+        if a < len(cpu.eeprom):
+            cpu.eeprom[a] = b
+
+
+def save_eeprom(cpu, path: Path) -> None:
+    if path.suffix.lower() in (".eep", ".hex"):
+        path.write_text(intelhex.dump(bytes(cpu.eeprom)))
+    else:
+        path.write_bytes(bytes(cpu.eeprom))
 
 
 # -------------------------------------------------------------------- display
@@ -236,7 +302,8 @@ def cmd_disasm(args) -> int:
 def cmd_run(args) -> int:
     acc = is_accessible(args)
     loaded = load_program(args.program)
-    cpu, console = make_cpu(loaded, args)
+    board, console = make_board(loaded, args)
+    cpu = board.cpu
     try:
         if acc and args.trace:
             narrator = describe.StepNarrator(lambda s: say(s, sys.stderr), loaded.labels)
@@ -248,14 +315,46 @@ def cmd_run(args) -> int:
             trace = (lambda c: trace_line(c, loaded.labels)) if args.trace else None
             reason = cpu.run(max_cycles=args.max_cycles, trace=trace)
     finally:
-        if console:
-            console.flush()
+        console.flush()
+        if args.eeprom:
+            save_eeprom(cpu, Path(args.eeprom))
     if not args.quiet:
         if acc:
             say(describe.summary_lines(cpu, reason, loaded.labels), sys.stderr)
+            say(board_lines(board, True), sys.stderr)
         else:
             print(summary(cpu, reason), file=sys.stderr)
+            say(board_lines(board, False), sys.stderr)
     return 0
+
+
+def board_lines(board: Board, acc: bool) -> list[str]:
+    """Peripheral facts for the end-of-run summary."""
+    lines = []
+    u = board.usart
+    if u.sent:
+        if acc:
+            lines.append(f"Serial port sent {len(u.sent)} bytes at {u.baud_used:.0f} baud.")
+        else:
+            lines.append(f"serial: {len(u.sent)} bytes sent at {u.baud_used:.0f} baud")
+    if u.rx_queue:
+        lines.append(f"{len(u.rx_queue)} bytes of serial input were never read."
+                     if acc else f"serial: {len(u.rx_queue)} input bytes unread")
+    outs = []
+    for port in "BCD":
+        for bit in range(8 if port != "C" else 7):
+            if board.gpio.is_output(port, bit):
+                outs.append((port, bit, board.gpio.level(port, bit)))
+    if outs:
+        if acc:
+            lines.append("Output pins: " + ", ".join(
+                f"P{p}{b} {'high' if v else 'low'}" for p, b, v in outs) + ".")
+        else:
+            lines.append("outputs: " + " ".join(f"P{p}{b}={v}" for p, b, v in outs))
+    if board.eeprom.writes:
+        lines.append(f"{board.eeprom.writes} EEPROM writes." if acc
+                     else f"eeprom: {board.eeprom.writes} writes")
+    return lines
 
 
 DEBUG_HELP = """commands:
@@ -267,6 +366,8 @@ DEBUG_HELP = """commands:
   r              registers              m [addr] [n]  data memory (hex addr)
   io [all]       I/O registers          e [addr] [n]  EEPROM
   u [addr] [n]   disassemble            reset         reset the CPU
+  pin [Pxn [0|1|float]]  show pins, or drive an input pin
+  send <text>    queue serial input (\\n for newline)
   q              quit
 Addresses are hex. Code addresses are word addresses."""
 
@@ -285,6 +386,9 @@ DEBUG_HELP_ACCESSIBLE = [
     "e, optionally followed by an address and a count: describe EEPROM.",
     "u, optionally followed by an address and a count: disassemble.",
     "reset: reset the CPU.",
+    "pin: describe the ports. pin followed by a name such as PD2: describe "
+    "that pin. Add 0, 1 or float to drive it as an input.",
+    "send followed by text: queue serial input. Write backslash n for a new line.",
     "q: quit.",
 ]
 
@@ -462,8 +566,47 @@ class Debugger:
             a = (a + size) % FLASH_WORDS
 
     def extra_command(self, cmd: str, rest: list[str]) -> bool:
-        """Hook for board-level commands (pins, interrupts).  True if handled."""
+        """Board-level commands: pins and serial input.  True if handled."""
+        board = getattr(self, "board", None)
+        if board is None:
+            return False
+        if cmd == "pin":
+            if not rest:
+                for port in "BCD":
+                    self._show_port(port)
+                return True
+            port, bit = parse_pin(rest[0])
+            if len(rest) > 1:
+                value = rest[1].lower()
+                level = None if value in ("float", "none", "-") else int(value, 0)
+                board.gpio.set_input(port, bit, level)
+            level = board.gpio.level(port, bit)
+            kind = "output" if board.gpio.is_output(port, bit) else "input"
+            if self.acc:
+                say(f"Pin {describe.pin_text(port, bit)}, is an {kind}, "
+                    f"{'high' if level else 'low'}.")
+            else:
+                print(f"P{port}{bit}: {kind} {level}")
+            return True
+        if cmd == "send":
+            text = " ".join(rest).encode("latin-1").decode("unicode_escape")
+            board.usart.feed(text.encode("latin-1"))
+            say(f"Queued {len(text)} bytes of serial input." if self.acc
+                else f"queued {len(text)} bytes")
+            return True
         return False
+
+    def _show_port(self, port: str) -> None:
+        g = self.board.gpio
+        bits = range(8 if port != "C" else 7)
+        if self.acc:
+            outs = [f"P{port}{b} {'high' if g.level(port, b) else 'low'}"
+                    for b in bits if g.is_output(port, b)]
+            say(f"Port {port}: " + (("outputs " + ", ".join(outs)) if outs
+                                    else "all inputs") + f". Pins read hex {g.pins(port):02X}.")
+        else:
+            dirs = "".join("O" if g.is_output(port, b) else "i" for b in reversed(bits))
+            print(f"port {port}: pins={g.pins(port):02X} dir={dirs} (bit 7..0)")
 
     def loop(self) -> int:
         cpu = self.cpu
@@ -550,8 +693,14 @@ class Debugger:
 
 def cmd_debug(args) -> int:
     loaded = load_program(args.program)
-    cpu, console = make_cpu(loaded, args)
-    return Debugger(cpu, loaded, args, console).loop()
+    board, console = make_board(loaded, args)
+    dbg = Debugger(board.cpu, loaded, args, console)
+    dbg.board = board
+    try:
+        return dbg.loop()
+    finally:
+        if args.eeprom:
+            save_eeprom(board.cpu, Path(args.eeprom))
 
 
 def main(argv=None) -> int:
@@ -592,8 +741,18 @@ def main(argv=None) -> int:
         p.add_argument("--clock", type=int, default=CLOCK_HZ,
                        help="clock in hertz, for timing reports (default 16000000)")
         p.add_argument("--debug-console", action="store_true",
-                       help="print bytes written to GPIOR0 (emulator only; a "
+                       help="also print bytes written to GPIOR0 (emulator only; a "
                             "real chip ignores them)")
+        p.add_argument("--input", metavar="TEXT",
+                       help="serial input for the program (\\n for newline)")
+        p.add_argument("--input-file", metavar="FILE", help="serial input from a file")
+        p.add_argument("--pin", action="append", metavar="PIN=LEVEL",
+                       help="drive an input pin, such as PD2=0 (repeatable)")
+        p.add_argument("--pins", action="store_true",
+                       help="report every change on an output pin")
+        p.add_argument("--eeprom", metavar="FILE",
+                       help="load EEPROM from FILE if it exists, and save it there "
+                            "afterwards (.eep/.hex for Intel HEX, else raw)")
         if name == "run":
             p.add_argument("-t", "--trace", action="store_true",
                            help="print every instruction to stderr")

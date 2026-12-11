@@ -246,19 +246,27 @@ def state_lines(cpu, labels: dict[int, str] | None = None) -> list[str]:
 def ram_lines(cpu, start: int = SRAM_START, count: int = 64) -> list[str]:
     end = min(start + count, RAMEND + 1)
     lines = []
-    zeros = 0
+    run_start = None
+
+    def close_run(a: int) -> None:
+        n = a - run_start
+        if n == 1:
+            lines.append(f"data hex {run_start:04X} is zero.")
+        else:
+            lines.append(f"data hex {run_start:04X} to {a - 1:04X}, {n} bytes, are zero.")
+
     for a in range(start, end):
         v = cpu.data[a]
         if v == 0:
-            zeros += 1
+            if run_start is None:
+                run_start = a
             continue
-        if zeros:
-            lines.append(f"then {zeros} zero{'s' if zeros > 1 else ''}.")
-            zeros = 0
+        if run_start is not None:
+            close_run(a)
+            run_start = None
         lines.append(f"data hex {a:04X} is {byte(v)}.")
-    if zeros:
-        lines.append(f"then {zeros} zero{'s' if zeros > 1 else ''}." if lines
-                     else f"All {zeros} bytes from data hex {start:04X} are zero.")
+    if run_start is not None:
+        close_run(end)
     return lines
 
 

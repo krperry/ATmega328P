@@ -34,6 +34,7 @@ SMCR = REGISTERS["SMCR"][0]
 
 C, Z, N, V, S, H, T, I = (1 << i for i in range(8))
 ERASED = 0xFFFF
+NEVER = float("inf")
 
 
 class CPUError(Exception):
@@ -49,9 +50,18 @@ class ATmega328P:
     OUT/STS and a single bit for SBI/CBI, which on the ATmega328P touch
     only that bit (so they are safe on flag registers and PINx).
 
-    Devices in ``devices`` may also provide ``tick(cycles)``,
-    ``pending_irq()`` (lowest pending, enabled vector number or None),
-    ``ack_irq(vector)`` and ``irq_enabled()``.
+    Peripherals are event-driven rather than ticked every cycle, which
+    keeps Python fast.  A device in ``devices`` may provide:
+
+    * ``sync()``: bring its state up to ``cpu.cycles`` (called at its
+      events; devices also call it themselves on register access);
+    * ``next_event()``: the absolute cycle of its next event, or None;
+    * ``pending_irq()``: its lowest pending, enabled vector, or None;
+    * ``ack_irq(vector)``: the CPU is taking that interrupt;
+    * ``could_interrupt()``: could it ever raise an interrupt from here?
+
+    A device calls ``cpu.reschedule()`` when its next event moves and
+    ``cpu.update_irq()`` when an interrupt flag or enable bit changes.
     """
 
     def __init__(self, clock_hz: int = CLOCK_HZ):
@@ -85,14 +95,23 @@ class ATmega328P:
         self.sleeping = False
         self._irq_delay = 0
         self.last_irq: Optional[int] = None
+        self._next_event = NEVER
+        self._pending: Optional[int] = None
+        self._pending_dev = None
         for dev in self.devices:
             if hasattr(dev, "reset"):
                 dev.reset()
+        self.reschedule()
+        self.update_irq()
 
     def attach(self, device) -> None:
         self.devices.append(device)
         if hasattr(device, "attach"):
             device.attach(self)
+        if hasattr(device, "reset"):
+            device.reset()
+        self.reschedule()
+        self.update_irq()
 
     def load(self, image: bytes, origin: int = 0) -> None:
         """Load a raw flash image at byte address ``origin``."""
@@ -208,47 +227,61 @@ class ATmega328P:
         high = self.pop()
         return ((high << 8) | self.pop()) % FLASH_WORDS
 
-    # ------------------------------------------------------------ interrupts
-    def irq_possible(self) -> bool:
-        """Could an interrupt ever fire from here on?"""
-        if not self.data[SREG] & I:
-            return False
-        return any(getattr(d, "irq_enabled", lambda: False)() for d in self.devices)
+    # ------------------------------------------------------- events and IRQs
+    def reschedule(self) -> None:
+        """Recompute the cycle of the next device event."""
+        nxt = NEVER
+        for dev in self.devices:
+            f = getattr(dev, "next_event", None)
+            if f:
+                t = f()
+                if t is not None and t < nxt:
+                    nxt = t
+        self._next_event = nxt
 
-    def _pending_irq(self) -> Optional[int]:
-        best = None
+    def _events(self) -> None:
+        for dev in self.devices:
+            f = getattr(dev, "sync", None)
+            if f:
+                f()
+        self.reschedule()
+
+    def update_irq(self) -> None:
+        """Recompute the highest-priority pending interrupt."""
+        best, best_dev = None, None
         for dev in self.devices:
             f = getattr(dev, "pending_irq", None)
             if f:
                 v = f()
-                if v is not None and (best is None or v < best[0]):
-                    best = (v, dev)
-        if best is None:
-            return None
-        best[1].ack_irq(best[0])
-        return best[0]
+                if v is not None and (best is None or v < best):
+                    best, best_dev = v, dev
+        self._pending, self._pending_dev = best, best_dev
 
-    def _service_irq(self) -> bool:
-        vector = self._pending_irq()
-        if vector is None:
+    def irq_possible(self) -> bool:
+        """Could an interrupt ever fire from here on?"""
+        if not self.data[SREG] & I:
             return False
+        if self._pending is not None:
+            return True
+        return any(getattr(d, "could_interrupt", lambda: False)() for d in self.devices)
+
+    def _service_irq(self) -> None:
+        vector, dev = self._pending, self._pending_dev
         if self.sleeping:
             self.sleeping = False
-            self._tick(4)                   # wake-up from idle
-            self.cycles += 4
+            self._advance(4)                # wake-up delay from idle sleep
+        dev.ack_irq(vector)
+        self.update_irq()
         self.push_pc(self.pc)
         self.data[SREG] &= ~I & 0xFF
         self.pc = 2 * vector
         self.last_irq = vector
-        self.cycles += 4
-        self._tick(4)
-        return True
+        self._advance(4)
 
-    def _tick(self, cycles: int) -> None:
-        for dev in self.devices:
-            t = getattr(dev, "tick", None)
-            if t:
-                t(cycles)
+    def _advance(self, cycles: int) -> None:
+        self.cycles += cycles
+        if self.cycles >= self._next_event:
+            self._events()
 
     # ------------------------------------------------------------- execution
     def step(self) -> None:
@@ -257,10 +290,11 @@ class ATmega328P:
             return
         if self._irq_delay:
             self._irq_delay -= 1
-        elif self.data[SREG] & I and self.devices and self._service_irq():
+        elif self._pending is not None and self.data[SREG] & I:
+            self._service_irq()
             return
         if self.sleeping:
-            self._sleep_until_wake()
+            self._sleep_until_event()
             return
         pc = self._at = self.pc
         word = self.flash[pc]
@@ -268,11 +302,10 @@ class ATmega328P:
         if entry is None:
             entry = self._decode(word, pc)
         self.pc = (pc + 1) % FLASH_WORDS
-        cycles = entry[0](*entry[1])
-        self.cycles += cycles
+        self.cycles += entry[0](*entry[1])
         self.instructions += 1
-        if self.devices:
-            self._tick(cycles)
+        if self.cycles >= self._next_event:
+            self._events()
 
     def _decode(self, word: int, pc: int) -> tuple:
         d = decoder.decode(word)
@@ -285,14 +318,16 @@ class ATmega328P:
         self._dcache[word] = entry
         return entry
 
-    def _sleep_until_wake(self) -> None:
-        """Advance time while asleep, until an interrupt is pending."""
+    def _sleep_until_event(self) -> None:
+        """Skip time while asleep, straight to the next device event."""
         if not self.irq_possible():
-            self.halted = True
-            self.stop_reason = "sleep"
+            self._halt("sleep")
             return
-        self.cycles += 1
-        self._tick(1)
+        if self._next_event == NEVER:
+            self._halt("sleep")
+            return
+        self.cycles = max(self.cycles + 1, self._next_event)
+        self._events()
 
     def run(self, max_cycles: int = 100_000_000, breakpoints=(), trace=None) -> str:
         """Run until a stop, a breakpoint or the cycle limit.  Returns why."""
@@ -315,6 +350,27 @@ class ATmega328P:
     def _halt(self, reason: str) -> None:
         self.halted = True
         self.stop_reason = reason
+        self._drain()
+
+    def wake(self) -> None:
+        """Something outside changed (a pin, serial input): a program that
+        stopped because nothing could happen any more may now go on."""
+        if self.halted and self.stop_reason in ("halted", "sleep"):
+            self.halted = False
+            self.stop_reason = None
+
+    def _drain(self, limit_seconds: float = 10.0) -> None:
+        """Let busy peripherals finish, as the chip would while it loops.
+
+        A byte still shifting out of the serial port, for example, is
+        sent before the emulator reports the stop.
+        """
+        limit = self.cycles + int(limit_seconds * self.clock_hz)
+        while any(getattr(d, "busy", lambda: False)() for d in self.devices):
+            if self._next_event == NEVER or self._next_event > limit:
+                break
+            self.cycles = max(self.cycles, self._next_event)
+            self._events()
 
     # ----------------------------------------------------------- flag helpers
     def _add(self, a: int, b: int, c: int) -> int:

@@ -1,0 +1,2 @@
+Built with: avr-gcc.exe (GCC) 16.1.0
+Flags: -mmcu=atmega328p -DF_CPU=16000000UL -Os -Wall -Wextra -std=gnu11
