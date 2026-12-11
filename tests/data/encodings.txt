@@ -2,6 +2,7 @@
 # AVR Instruction Set Manual (not produced by this project's assembler).
 # Each line: source | expected words in hex.  Every line is assembled on
 # its own at word address 0, so PC-relative targets are relative to 0.
+# tools/check_encodings.py confirms every line against GNU avr-as.
 nop                 | 0000
 movw r16, r18       | 0189
 movw r17:r16, r19:r18 | 0189

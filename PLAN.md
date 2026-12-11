@@ -301,9 +301,9 @@ Each phase ends with passing tests and a short README update.
 - **Encoding reference:** `tests/data/encodings.txt` lists source lines
   and the exact words they must assemble to. The words come from the AVR
   Instruction Set Manual, not from our assembler, so the assembler and
-  the decoder cannot share one mistake unnoticed. When `avr-as` or `avra`
-  is available, the file can be regenerated from them and compared.
-  (Neither is installed on the build machine yet.)
+  the decoder cannot share one mistake unnoticed.
+  `tools/check_encodings.py` checks every line against GNU `avr-as`
+  (installed with `scoop install avr-gcc`).
 
 ## Running on real hardware
 
