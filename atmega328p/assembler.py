@@ -388,7 +388,7 @@ class Assembler:
             body = _strip_comment(raw).strip()
             m = re.match(r"([A-Za-z_][\w]*)\s*:(?!:)\s*(.*)$", body)
             if m and not re.match(r"[rR]\d+\s*:", body):
-                ln.label, body = m.group(1).upper(), m.group(2)
+                ln.label, body = m.group(1), m.group(2)
             if body:
                 parts = body.split(None, 1)
                 ln.op = parts[0].lower()
@@ -481,10 +481,10 @@ class Assembler:
             if op in (".error",):
                 raise self._err(ln, " ".join(ln.operands).strip('"'))
             if ln.label:
-                if ln.label in self.labels or ln.label in self.symbols:
+                if ln.label.upper() in self.symbols:
                     raise self._err(ln, f"'{ln.label}' is defined twice")
                 self.labels[ln.label] = (seg, loc[seg])
-                self.symbols[ln.label] = loc[seg]
+                self.symbols[ln.label.upper()] = loc[seg]
             if op is None:
                 continue
             if op in (".equ", ".set"):
@@ -502,7 +502,7 @@ class Assembler:
                 loc[seg] = ln.address = self.eval(ln.operands[0], ln)
                 if ln.label:
                     self.labels[ln.label] = (seg, loc[seg])
-                    self.symbols[ln.label] = loc[seg]
+                    self.symbols[ln.label.upper()] = loc[seg]
             elif op in DIRECTIVES:
                 if op in (".db", ".dw", ".byte"):
                     if op != ".byte" and seg == "dseg":
@@ -518,7 +518,7 @@ class Assembler:
                 raise self._err(ln, f"{seg} past its end (hex {limit:04X})")
 
         # Re-evaluate constants now that every label is known.
-        self.symbols.update({n: a for n, (_, a) in self.labels.items()})
+        self.symbols.update({n.upper(): a for n, (_, a) in self.labels.items()})
         for ln in lines:
             if ln.op == ".equ":
                 self.symbols[ln.operands[0].upper()] = self.eval(ln.operands[1], ln)

@@ -1,0 +1,146 @@
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from atmega328p.cli import main
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def run_cli(*argv, stdin: str = "") -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    env = {k: v for k, v in os.environ.items() if k != "ATMEGA328P_ACCESSIBLE"}
+    with mock.patch.dict(os.environ, env, clear=True), \
+            mock.patch("sys.stdin", io.StringIO(stdin)), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name: str, text: str) -> str:
+        path = self.dir / name
+        path.write_text(text)
+        return str(path)
+
+    def test_run_debug_console(self):
+        code, out, err = run_cli("run", str(EXAMPLES / "hello_debug.asm"),
+                                 "--debug-console")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Hello from the ATmega328P!\n")
+        self.assertIn("stopped: halted", err)
+
+    def test_run_accessible(self):
+        code, out, err = run_cli("-a", "run", str(EXAMPLES / "hello_debug.asm"),
+                                 "--debug-console")
+        self.assertEqual(out, "Output: Hello from the ATmega328P!\n")
+        self.assertIn("Stopped: the program jumped to itself", err)
+        self.assertIn("Program counter: word hex 0007, label done.", err)
+
+    def test_accessible_environment_variable(self):
+        with mock.patch.dict(os.environ, {"ATMEGA328P_ACCESSIBLE": "1"}):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                main(["run", str(EXAMPLES / "hello_debug.asm"), "--debug-console"])
+        self.assertTrue(out.getvalue().startswith("Output: "))
+
+    def test_trace(self):
+        _, _, err = run_cli("run", str(EXAMPLES / "hello_debug.asm"), "-t", "-q")
+        self.assertIn("0002  9105       lpm r16, Z+", err)
+        _, _, err = run_cli("-a", "run", str(EXAMPLES / "hello_debug.asm"), "-t", "-q")
+        self.assertIn("Step 1, at word hex 0000: ldi r30, 0x10. Load hex 10, 16 into r30. "
+                      "Result: r30 became hex 10, 16.", err)
+
+    def test_asm_hex_and_run_hex(self):
+        src = self.write("p.asm", "ldi r16, 'A'\nout GPIOR0, r16\nh: rjmp h\n"
+                                  ".eseg\n.db 1, 2\n")
+        code, out, _ = run_cli("asm", src)
+        self.assertEqual(code, 0)
+        self.assertIn("wrote 6 bytes of flash", out)
+        self.assertTrue((self.dir / "p.hex").exists())
+        self.assertTrue((self.dir / "p.eep").exists())
+        code, out, _ = run_cli("run", str(self.dir / "p.hex"), "--debug-console", "-q")
+        self.assertEqual(out, "A\n")
+
+    def test_asm_bin(self):
+        src = self.write("p.asm", "nop\nh: rjmp h\n")
+        run_cli("asm", src, "-f", "bin")
+        self.assertEqual((self.dir / "p.bin").read_bytes(), b"\x00\x00\xff\xcf")
+
+    def test_listing(self):
+        src = self.write("p.asm", "start: ldi r16, 1\n")
+        _, out, _ = run_cli("asm", src, "-l")
+        self.assertIn("0000  E001", out)
+        self.assertIn("START", out)
+        _, out, _ = run_cli("-a", "asm", src, "-l")
+        self.assertIn("Line 1, word hex 0000, words E001: start: ldi r16, 1", out)
+
+    def test_disasm(self):
+        _, out, _ = run_cli("disasm", str(EXAMPLES / "hello_debug.asm"), "-n", "3")
+        self.assertEqual(out.splitlines()[:2], ["0000  E1E0       ldi r30, 0x10",
+                                                "0001  E0F0       ldi r31, 0x00"])
+        self.assertIn("next:", out)
+
+    def test_errors(self):
+        src = self.write("bad.asm", "ldi r1, 5\n")
+        code, _, err = run_cli("asm", src)
+        self.assertEqual(code, 1)
+        self.assertIn("bad.asm:1: ldi needs a register from r16 to r31", err)
+        code, _, err = run_cli("run", self.write("e.asm", "nop\n"))
+        self.assertIn("erased flash", err)
+
+    def test_uno_target(self):
+        src = self.write("big.asm", ".org 0x3F00\nnop\n")
+        code, _, err = run_cli("asm", src, "--target", "uno")
+        self.assertEqual(code, 1)
+        self.assertIn("bootloader", err)
+
+
+class Debugger(unittest.TestCase):
+    def test_session(self):
+        script = "\n".join([
+            "b done", "c", "r", "u 0 2", "m 100 4", "w 120", "s 2", "reset", "s", "q"])
+        code, out, _ = run_cli("debug", str(EXAMPLES / "hello_debug.asm"),
+                               "--debug-console", stdin=script)
+        self.assertEqual(code, 0)
+        self.assertIn("breakpoint set at 0007", out)
+        self.assertIn("Hello from the ATmega328P!", out)
+        self.assertIn("-- breakpoint", out)
+        self.assertIn("next 0007  done: rjmp done", out)
+        self.assertIn(" 0001               ldi r31, 0x00", out)
+        self.assertIn("watchpoint set at 0120", out)
+
+    def test_step_over_and_finish(self):
+        src = ("rcall sub\nldi r17, 1\nh: rjmp h\n"
+               "sub: ldi r16, 5\nrcall inner\nret\ninner: inc r16\nret\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.asm"
+            path.write_text(src)
+            _, out, _ = run_cli("debug", str(path), stdin="n\nq\n")
+            self.assertIn("next 0001  ldi r17, 0x01", out)
+            self.assertIn("R16-R23: 06", out)
+            _, out, _ = run_cli("debug", str(path), stdin="s\ns\nfin\nq\n")
+            self.assertIn("-- returned", out)
+            self.assertIn("next 0001  ldi r17, 0x01", out)
+
+    def test_accessible_session(self):
+        _, out, _ = run_cli("-a", "debug", str(EXAMPLES / "hello_debug.asm"),
+                            stdin="s\nb zz\nq\n")
+        self.assertIn("ATmega328P debugger. Type h for help.", out)
+        self.assertIn("Step 1, at word hex 0000: ldi r30, 0x10.", out)
+        self.assertIn("Bad arguments:", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

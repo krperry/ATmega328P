@@ -61,6 +61,7 @@ class ATmega328P:
         self.data = bytearray(DATA_SIZE)
         self.io_read: dict[int, Callable[[], int]] = {}
         self.io_write: dict[int, Callable[[int, int], None]] = {}
+        self.io_peek: dict[int, Callable[[], int]] = {}
         self.devices: list = []
         self.watchpoints: set[int] = set()
         self.watch_hit: Optional[int] = None
@@ -78,6 +79,7 @@ class ATmega328P:
         self.sp = RAMEND
         self.cycles = 0
         self.instructions = 0
+        self._at = 0
         self.halted = False
         self.stop_reason: Optional[str] = None
         self.sleeping = False
@@ -167,6 +169,11 @@ class ATmega328P:
             raise CPUError(f"read from data hex {addr:04X}, past the end of "
                            f"SRAM (hex {RAMEND:04X}) at word hex {self._at:04X}")
         return self.data[addr]
+
+    def peek(self, addr: int) -> int:
+        """Read data space without side effects (for debuggers)."""
+        hook = self.io_peek.get(addr)
+        return hook() & 0xFF if hook else self.data[addr]
 
     def write(self, addr: int, value: int, mask: int = 0xFF) -> None:
         if self.watchpoints and addr in self.watchpoints:

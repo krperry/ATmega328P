@@ -1,0 +1,609 @@
+"""Command-line front end: assemble, disassemble, run, trace and debug."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import sys
+from pathlib import Path
+
+from . import decoder, describe, intelhex
+from .assembler import AsmError, Program, assemble_file
+from .cpu import ATmega328P, CPUError
+from .intelhex import HexError
+from .registers import CLOCK_HZ, FLASH_WORDS, SRAM_START, UNO_BOOTLOADER_BYTE
+
+ACCESSIBLE_ENV = "ATMEGA328P_ACCESSIBLE"
+
+
+def is_accessible(args) -> bool:
+    if getattr(args, "accessible", False):
+        return True
+    return os.environ.get(ACCESSIBLE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def say(lines, stream=None) -> None:
+    stream = stream or sys.stdout
+    if isinstance(lines, str):
+        lines = [lines]
+    for line in lines:
+        print(line, file=stream)
+
+
+# --------------------------------------------------------------------- loading
+class Loaded:
+    """A program ready to put in flash: words, EEPROM bytes, labels."""
+
+    def __init__(self, flash: dict[int, int], eeprom: dict[int, int],
+                 program: Program | None):
+        self.flash = flash
+        self.eeprom = eeprom
+        self.program = program
+        self.labels = program.code_labels() if program else {}
+        self.symbols = ({n: a for n, (seg, a) in program.labels.items() if seg == "cseg"}
+                        if program else {})
+
+    @property
+    def end_word(self) -> int:
+        return max(self.flash) + 1 if self.flash else 0
+
+
+def _cells_to_words(cells: dict[int, int]) -> dict[int, int]:
+    words: dict[int, int] = {}
+    for a, b in cells.items():
+        w = words.get(a >> 1, 0xFFFF)
+        words[a >> 1] = ((w & 0x00FF) | (b << 8)) if a & 1 else ((w & 0xFF00) | b)
+    return words
+
+
+def load_program(path: str, target: str | None = None) -> Loaded:
+    p = Path(path)
+    suffix = p.suffix.lower()
+    if suffix in (".hex", ".ihex", ".ihx"):
+        return Loaded(_cells_to_words(intelhex.parse(p.read_text())), {}, None)
+    if suffix in (".bin", ".rom"):
+        return Loaded(_cells_to_words(dict(enumerate(p.read_bytes()))), {}, None)
+    if suffix == ".elf":
+        raise OSError(f"{p.name}: ELF files are not supported; convert it with "
+                      f"avr-objcopy -O ihex {p.name} {p.stem}.hex")
+    prog = assemble_file(p, target)
+    return Loaded(dict(prog.flash), dict(prog.eeprom), prog)
+
+
+class Console:
+    """Character output from the chip.
+
+    In accessible mode output is line-buffered and each line is announced
+    as "Output: ..." so it never interleaves with other messages.
+    """
+
+    def __init__(self, stream=None, accessible: bool = False):
+        self.stream = stream or sys.stdout
+        self.accessible = accessible
+        self.text = ""
+        self.pending = ""
+
+    def write(self, value: int) -> None:
+        ch = chr(value)
+        self.text += ch
+        if not self.accessible:
+            self.stream.write(ch)
+            self.stream.flush()
+        elif ch == "\n":
+            self.flush()
+        elif ch != "\r":
+            self.pending += ch
+
+    def flush(self) -> None:
+        if self.accessible:
+            if self.pending:
+                self.stream.write(f"Output: {self.pending}\n")
+            self.pending = ""
+        elif self.text and not self.text.endswith("\n"):
+            self.stream.write("\n")
+            self.text += "\n"
+        self.stream.flush()
+
+
+def make_cpu(loaded: Loaded, args) -> tuple[ATmega328P, Console | None]:
+    cpu = ATmega328P(clock_hz=getattr(args, "clock", CLOCK_HZ))
+    for a, w in loaded.flash.items():
+        cpu.flash[a] = w
+    for a, b in loaded.eeprom.items():
+        cpu.eeprom[a] = b
+    console = None
+    if getattr(args, "debug_console", False):
+        console = Console(accessible=is_accessible(args))
+        cpu.on_debug_write = console.write
+    return cpu, console
+
+
+# -------------------------------------------------------------------- display
+def sreg_text(sreg: int) -> str:
+    return "".join(ch if sreg >> (7 - i) & 1 else "-" for i, ch in enumerate("ITHSVNZC"))
+
+
+def fmt_state(cpu: ATmega328P) -> str:
+    lines = [f"PC={cpu.pc:04X}  SP={cpu.sp:04X}  SREG={sreg_text(cpu.sreg)}  "
+             f"X={cpu.x:04X} Y={cpu.y:04X} Z={cpu.z:04X}  cycles={cpu.cycles}"]
+    for base in range(0, 32, 8):
+        regs = " ".join(f"{cpu.data[base + i]:02X}" for i in range(8))
+        lines.append(f"R{base:02d}-R{base + 7:02d}: {regs}")
+    return "\n".join(lines)
+
+
+def trace_line(cpu: ATmega328P, labels=None) -> None:
+    text, size = decoder.disassemble(cpu.flash, cpu.pc, labels)
+    raw = " ".join(f"{cpu.flash[(cpu.pc + i) % FLASH_WORDS]:04X}" for i in range(size))
+    print(f"{cpu.pc:04X}  {raw:<9}  {text:<28} SREG={sreg_text(cpu.sreg)} SP={cpu.sp:04X}",
+          file=sys.stderr)
+
+
+def dump_ram(cpu: ATmega328P, start: int = SRAM_START, count: int | None = None) -> str:
+    """Hex dump; with no count, only the 16-byte rows that are not all zero."""
+    end = min(start + count, len(cpu.data)) if count else len(cpu.data)
+    out = []
+    for row in range(start - start % 16, end, 16):
+        chunk = [cpu.peek(a) if a < len(cpu.data) else 0 for a in range(row, row + 16)]
+        if count or any(chunk):
+            out.append(f"  {row:04X}: " + " ".join(f"{b:02X}" for b in chunk))
+    return "\n".join(out) or "  (all zero)"
+
+
+def summary(cpu: ATmega328P, reason: str) -> str:
+    return "\n".join([
+        f"-- stopped: {reason} after {cpu.cycles} cycles "
+        f"({cpu.elapsed * 1000:.3f} ms at {cpu.clock_hz / 1e6:g} MHz), "
+        f"{cpu.instructions} instructions",
+        fmt_state(cpu),
+        "SRAM (rows that are not zero):",
+        dump_ram(cpu),
+    ])
+
+
+# ------------------------------------------------------------------- commands
+def cmd_asm(args) -> int:
+    acc = is_accessible(args)
+    src = Path(args.source)
+    prog = assemble_file(src, args.target)
+    fmt = args.format
+    out = Path(args.output) if args.output else src.with_suffix("." + fmt)
+    if fmt == "hex":
+        out.write_text(prog.hex())
+    else:
+        out.write_bytes(prog.binary())
+    size = prog.end_byte
+    msgs = [f"Assembled {src.name}: {size} bytes of flash written to {out}." if acc
+            else f"wrote {size} bytes of flash to {out}"]
+    if prog.eeprom:
+        eep = out.with_suffix(".eep")
+        eep.write_text(prog.eeprom_hex())
+        msgs.append(f"EEPROM data, {len(prog.eeprom)} bytes, written to {eep}." if acc
+                    else f"wrote {len(prog.eeprom)} bytes of EEPROM data to {eep}")
+    if size > UNO_BOOTLOADER_BYTE and args.target != "uno":
+        msgs.append(f"Warning: the program runs past byte hex {UNO_BOOTLOADER_BYTE:04X}, "
+                    "where the Uno bootloader lives.")
+    say(msgs)
+    if args.listing and acc:
+        say("Listing. Each line gives the source line number, word address, "
+            "words and source.")
+        for ln in prog.lines:
+            code = " ".join(ln.text.split(";")[0].split())
+            if ln.words:
+                hexes = " ".join(f"{w:04X}" for w in ln.words)
+                say(f"Line {ln.number}, {describe.hexword(ln.address)}, words {hexes}: {code}")
+            elif ln.label:
+                where = (describe.hexword(ln.address) if ln.segment == "cseg"
+                         else f"{ln.segment} address hex {ln.address:04X}")
+                say(f"Line {ln.number}: label {ln.label} at {where}.")
+        say("Symbols.")
+        for name, value in sorted(prog.symbols.items(), key=lambda kv: kv[1]):
+            say(f"{name} is hex {value:04X}, decimal {value}.")
+    elif args.listing:
+        print(prog.listing())
+        print("\nSymbols:")
+        for name, value in sorted(prog.symbols.items(), key=lambda kv: kv[1]):
+            print(f"  {name:<20} 0x{value:04X}")
+    return 0
+
+
+def cmd_disasm(args) -> int:
+    acc = is_accessible(args)
+    loaded = load_program(args.program)
+    flash = [0xFFFF] * FLASH_WORDS
+    for a, w in loaded.flash.items():
+        flash[a] = w
+    addr = int(args.start, 16) if args.start else 0
+    end = loaded.end_word if args.count is None else FLASH_WORDS
+    shown = 0
+    while addr < end and (args.count is None or shown < args.count):
+        text, size = decoder.disassemble(flash, addr, loaded.labels)
+        raw = " ".join(f"{flash[addr + i]:04X}" for i in range(size))
+        label = loaded.labels.get(addr)
+        if acc:
+            where = describe.hexword(addr) + (f", label {label}" if label else "")
+            say(f"{where}, words {raw}: {describe.instruction_text(flash, addr, loaded.labels)}")
+        else:
+            if label:
+                print(f"{label}:")
+            print(f"{addr:04X}  {raw:<9}  {text}")
+        addr += size
+        shown += 1
+    return 0
+
+
+def cmd_run(args) -> int:
+    acc = is_accessible(args)
+    loaded = load_program(args.program)
+    cpu, console = make_cpu(loaded, args)
+    try:
+        if acc and args.trace:
+            narrator = describe.StepNarrator(lambda s: say(s, sys.stderr), loaded.labels)
+            start = cpu.cycles
+            while not cpu.halted and cpu.cycles - start < args.max_cycles:
+                narrator.step(cpu)
+            reason = cpu.stop_reason if cpu.halted else "cycle limit"
+        else:
+            trace = (lambda c: trace_line(c, loaded.labels)) if args.trace else None
+            reason = cpu.run(max_cycles=args.max_cycles, trace=trace)
+    finally:
+        if console:
+            console.flush()
+    if not args.quiet:
+        if acc:
+            say(describe.summary_lines(cpu, reason, loaded.labels), sys.stderr)
+        else:
+            print(summary(cpu, reason), file=sys.stderr)
+    return 0
+
+
+DEBUG_HELP = """commands:
+  s [n]          step n instructions (default 1)
+  n              step over a call       fin  run until this function returns
+  c              continue until breakpoint, watchpoint or stop
+  b <addr|label> toggle a breakpoint    bl   list breakpoints
+  w <data addr>  toggle a watchpoint on writes to a data address
+  r              registers              m [addr] [n]  data memory (hex addr)
+  io [all]       I/O registers          e [addr] [n]  EEPROM
+  u [addr] [n]   disassemble            reset         reset the CPU
+  q              quit
+Addresses are hex. Code addresses are word addresses."""
+
+DEBUG_HELP_ACCESSIBLE = [
+    "Debugger commands. Addresses are hex. Code addresses are word addresses.",
+    "s, optionally followed by a count: step one or more instructions.",
+    "n: step over a call.",
+    "fin: run until the current function returns.",
+    "c: continue until a breakpoint, a watchpoint or a stop.",
+    "b followed by an address or label: set or clear a breakpoint.",
+    "bl: list breakpoints.",
+    "w followed by a data address: set or clear a watchpoint on writes.",
+    "r: describe the registers.",
+    "m, optionally followed by a data address and a count: describe data memory.",
+    "io: describe I/O registers that are not zero. io all includes the rest.",
+    "e, optionally followed by an address and a count: describe EEPROM.",
+    "u, optionally followed by an address and a count: disassemble.",
+    "reset: reset the CPU.",
+    "q: quit.",
+]
+
+
+class Debugger:
+    def __init__(self, cpu: ATmega328P, loaded: Loaded, args, console):
+        self.cpu = cpu
+        self.loaded = loaded
+        self.args = args
+        self.console = console
+        self.acc = is_accessible(args)
+        self.labels = loaded.labels
+        self.symbols = {k.upper(): v for k, v in loaded.symbols.items()}
+        self.breaks: set[int] = set()
+        self.narrator = describe.StepNarrator(say, self.labels)
+
+    # ------------------------------------------------------------- helpers
+    def addr_of(self, token: str) -> int:
+        t = token.upper()
+        return self.symbols[t] if t in self.symbols else int(token, 16)
+
+    def show_state(self) -> None:
+        if self.acc:
+            say(describe.state_lines(self.cpu, self.labels))
+        else:
+            print(fmt_state(self.cpu))
+
+    def show_next(self) -> None:
+        cpu = self.cpu
+        label = self.labels.get(cpu.pc)
+        if self.acc:
+            where = describe.target_text(cpu.pc, self.labels)
+            note = " The program has stopped." if cpu.halted else ""
+            say(f"Next instruction at {where}: "
+                f"{describe.instruction_text(cpu.flash, cpu.pc, self.labels)}{note}")
+        else:
+            text, _ = decoder.disassemble(cpu.flash, cpu.pc, self.labels)
+            print(f"  next {cpu.pc:04X}  {label + ': ' if label else ''}{text}"
+                  + ("  [stopped]" if cpu.halted else ""))
+
+    def report_stop(self, reason: str) -> None:
+        if self.console:
+            self.console.flush()
+        if self.acc:
+            say(f"Stopped: {describe.STOP_REASONS.get(reason, reason)}.")
+        else:
+            print(f"-- {reason}")
+        if reason == "watchpoint" and self.cpu.watch_hit is not None:
+            a = self.cpu.watch_hit
+            say(f"{describe.hexdata(a)} was written; it is now "
+                f"{describe.byte(self.cpu.data[a])}." if self.acc
+                else f"   wrote {a:04X} = {self.cpu.data[a]:02X}")
+        self.cpu.watch_hit = None
+        self.show_state()
+        self.show_next()
+
+    def step_quiet(self) -> None:
+        self.cpu.step()
+        if self.cpu.watch_hit is not None:
+            raise StopIteration("watchpoint")
+
+    def run_until(self, done, limit: int) -> str:
+        cpu = self.cpu
+        start = cpu.cycles
+        try:
+            while not cpu.halted:
+                if cpu.cycles - start >= limit:
+                    return "cycle limit"
+                self.step_quiet()
+                if done():
+                    return "done"
+                if cpu.pc in self.breaks:
+                    return "breakpoint"
+        except StopIteration as e:
+            return str(e)
+        return cpu.stop_reason or "halted"
+
+    # ------------------------------------------------------------ commands
+    def cmd_step(self, rest) -> None:
+        cpu = self.cpu
+        count = int(rest[0]) if rest else 1
+        for _ in range(count):
+            if cpu.halted:
+                break
+            if self.acc and count == 1:
+                self.narrator.step(cpu)
+            else:
+                if not self.acc and count == 1:
+                    trace_line(cpu, self.labels)
+                cpu.step()
+            if cpu.watch_hit is not None:
+                self.report_stop("watchpoint")
+                return
+        if self.console:
+            self.console.flush()
+        if not self.acc:
+            print(fmt_state(cpu))
+        elif count > 1:
+            self.show_state()
+        self.show_next()
+
+    def cmd_next(self) -> None:
+        cpu = self.cpu
+        word = cpu.flash[cpu.pc]
+        m = decoder.mnemonic(word)
+        if m not in ("call", "rcall", "icall"):
+            self.cmd_step([])
+            return
+        ret = (cpu.pc + decoder.instruction_words(word)) % FLASH_WORDS
+        sp = cpu.sp
+        reason = self.run_until(lambda: cpu.pc == ret and cpu.sp == sp,
+                                self.args.max_cycles)
+        if reason == "done":
+            if self.console:
+                self.console.flush()
+            self.show_state() if self.acc else print(fmt_state(cpu))
+            self.show_next()
+        else:
+            self.report_stop(reason)
+
+    def cmd_finish(self) -> None:
+        cpu = self.cpu
+        sp = cpu.sp
+        # Returning pops the 2-byte return address, lifting SP above its
+        # value at any point inside the function.
+        reason = self.run_until(lambda: cpu.sp >= sp + 2, self.args.max_cycles)
+        if reason == "done":
+            if self.console:
+                self.console.flush()
+            say("Returned." if self.acc else "-- returned")
+            self.show_state() if self.acc else print(fmt_state(cpu))
+            self.show_next()
+        else:
+            self.report_stop(reason)
+
+    def cmd_continue(self) -> None:
+        reason = self.cpu.run(max_cycles=self.args.max_cycles, breakpoints=self.breaks)
+        self.report_stop(reason)
+
+    def cmd_memory(self, rest) -> None:
+        start = int(rest[0], 16) if rest else SRAM_START
+        count = int(rest[1], 0) if len(rest) > 1 else 64
+        if self.acc:
+            say(describe.ram_lines(self.cpu, start, count))
+        else:
+            print(dump_ram(self.cpu, start, count))
+
+    def cmd_eeprom(self, rest) -> None:
+        start = int(rest[0], 16) if rest else 0
+        count = int(rest[1], 0) if len(rest) > 1 else 64
+        data = self.cpu.eeprom[start:start + count]
+        if self.acc:
+            if all(b == 0xFF for b in data):
+                say(f"All {len(data)} EEPROM bytes from hex {start:04X} are erased, hex FF.")
+            for i, b in enumerate(data):
+                if b != 0xFF:
+                    say(f"EEPROM hex {start + i:04X} is {describe.byte(b)}.")
+        else:
+            for row in range(0, len(data), 16):
+                print(f"  {start + row:04X}: " + " ".join(f"{b:02X}" for b in data[row:row + 16]))
+
+    def cmd_unassemble(self, rest) -> None:
+        cpu = self.cpu
+        a = self.addr_of(rest[0]) if rest else cpu.pc
+        for _ in range(int(rest[1]) if len(rest) > 1 else 10):
+            text, size = decoder.disassemble(cpu.flash, a, self.labels)
+            label = self.labels.get(a)
+            if self.acc:
+                where = describe.target_text(a, self.labels)
+                here = ", current position" if a == cpu.pc else ""
+                say(f"{where}{here}: {describe.instruction_text(cpu.flash, a, self.labels)}")
+            else:
+                print(f"{'>' if a == cpu.pc else ' '}{a:04X}  "
+                      f"{(label + ':') if label else '':<12} {text}")
+            a = (a + size) % FLASH_WORDS
+
+    def extra_command(self, cmd: str, rest: list[str]) -> bool:
+        """Hook for board-level commands (pins, interrupts).  True if handled."""
+        return False
+
+    def loop(self) -> int:
+        cpu = self.cpu
+        say("ATmega328P debugger. Type h for help." if self.acc
+            else "ATmega328P debugger -- type 'h' for help")
+        self.show_state()
+        self.show_next()
+        while True:
+            try:
+                line = input("avr> ")
+            except EOFError:
+                print()
+                break
+            try:
+                parts = shlex.split(line)
+            except ValueError as e:
+                say(f"Bad input: {e}.")
+                continue
+            if not parts:
+                continue
+            cmd, rest = parts[0].lower(), parts[1:]
+            try:
+                if cmd in ("q", "quit", "exit"):
+                    break
+                elif cmd in ("h", "help", "?"):
+                    say(DEBUG_HELP_ACCESSIBLE if self.acc else DEBUG_HELP)
+                elif cmd == "s":
+                    self.cmd_step(rest)
+                elif cmd == "n":
+                    self.cmd_next()
+                elif cmd == "fin":
+                    self.cmd_finish()
+                elif cmd == "c":
+                    self.cmd_continue()
+                elif cmd == "b":
+                    a = self.addr_of(rest[0])
+                    self.breaks ^= {a}
+                    state = "set" if a in self.breaks else "cleared"
+                    say(f"Breakpoint {state} at {describe.target_text(a, self.labels)}."
+                        if self.acc else f"breakpoint {state} at {a:04X}")
+                elif cmd == "bl":
+                    if self.acc:
+                        say("Breakpoints: " + (", ".join(
+                            describe.target_text(a, self.labels) for a in sorted(self.breaks))
+                            or "none") + ".")
+                    else:
+                        print(" ".join(f"{a:04X}" for a in sorted(self.breaks)) or "(none)")
+                elif cmd == "w":
+                    a = int(rest[0], 16)
+                    cpu.watchpoints ^= {a}
+                    state = "set" if a in cpu.watchpoints else "cleared"
+                    say(f"Watchpoint {state} on {describe.hexdata(a)}." if self.acc
+                        else f"watchpoint {state} at {a:04X}")
+                elif cmd == "r":
+                    self.show_state()
+                elif cmd == "m":
+                    self.cmd_memory(rest)
+                elif cmd == "io":
+                    lines = describe.io_lines(cpu, bool(rest))
+                    if self.acc:
+                        say(lines)
+                    else:
+                        for ln in lines:
+                            print("  " + ln.replace(" is hex ", " = ").split(",")[0].rstrip("."))
+                elif cmd == "e":
+                    self.cmd_eeprom(rest)
+                elif cmd == "u":
+                    self.cmd_unassemble(rest)
+                elif cmd == "reset":
+                    cpu.reset()
+                    say("CPU reset." if self.acc else "reset")
+                    self.show_next()
+                elif not self.extra_command(cmd, rest):
+                    say("Unknown command. Type h for help." if self.acc
+                        else "unknown command; 'h' for help")
+            except (IndexError, ValueError, KeyError) as e:
+                say(f"Bad arguments: {e}." if self.acc else f"bad arguments: {e}")
+            except CPUError as e:
+                say(f"CPU error: {e}")
+        if self.console:
+            self.console.flush()
+        return 0
+
+
+def cmd_debug(args) -> int:
+    loaded = load_program(args.program)
+    cpu, console = make_cpu(loaded, args)
+    return Debugger(cpu, loaded, args, console).loop()
+
+
+def main(argv=None) -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "-a", "--accessible", action="store_true", default=argparse.SUPPRESS,
+        help="screen-reader friendly output: plain sentences, one fact per "
+             f"line, no packed hex dumps (or set {ACCESSIBLE_ENV}=1)")
+
+    ap = argparse.ArgumentParser(
+        prog="atmega328p", parents=[common],
+        description="ATmega328P assembler, emulator and debugger")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    a = sub.add_parser("asm", parents=[common], help="assemble a .asm file")
+    a.add_argument("source")
+    a.add_argument("-o", "--output", help="output file (default: alongside the source)")
+    a.add_argument("-f", "--format", choices=("hex", "bin"), default="hex",
+                   help="Intel HEX (default) or a raw binary image")
+    a.add_argument("-l", "--listing", action="store_true", help="print a listing")
+    a.add_argument("--target", choices=("uno",),
+                   help="check the program fits below the Uno bootloader")
+    a.set_defaults(func=cmd_asm)
+
+    d = sub.add_parser("disasm", parents=[common],
+                       help="disassemble a .hex, .bin or .asm file")
+    d.add_argument("program")
+    d.add_argument("--start", help="first word address, in hex")
+    d.add_argument("-n", "--count", type=int, help="number of instructions")
+    d.set_defaults(func=cmd_disasm)
+
+    for name, func, hlp in (("run", cmd_run, "run a program (.asm, .hex or .bin)"),
+                            ("debug", cmd_debug, "interactive debugger")):
+        p = sub.add_parser(name, parents=[common], help=hlp)
+        p.add_argument("program")
+        p.add_argument("--max-cycles", type=int, default=100_000_000,
+                       help="stop after this many cycles (default 100 million)")
+        p.add_argument("--clock", type=int, default=CLOCK_HZ,
+                       help="clock in hertz, for timing reports (default 16000000)")
+        p.add_argument("--debug-console", action="store_true",
+                       help="print bytes written to GPIOR0 (emulator only; a "
+                            "real chip ignores them)")
+        if name == "run":
+            p.add_argument("-t", "--trace", action="store_true",
+                           help="print every instruction to stderr")
+            p.add_argument("-q", "--quiet", action="store_true",
+                           help="no final register and memory dump")
+        p.set_defaults(func=func)
+
+    args = ap.parse_args(argv)
+    try:
+        return args.func(args)
+    except (AsmError, CPUError, HexError, OSError) as e:
+        print(f"Error: {e}" if is_accessible(args) else f"error: {e}", file=sys.stderr)
+        return 1
