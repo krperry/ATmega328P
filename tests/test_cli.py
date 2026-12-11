@@ -163,6 +163,29 @@ class TimerExamples(unittest.TestCase):
         _, out, _ = run_cli("run", str(EXAMPLES / "counter.asm"), "-q")
         self.assertEqual(out, "1 s\n2 s\n3 s\n4 s\n5 s\n")
 
+    def test_accessible_trace_of_interrupts(self):
+        code, out, err = run_cli("-a", "run", str(EXAMPLES / "blink.asm"), "--pins",
+                                 "--time", "0.6", "-t")
+        self.assertIn("Step 17: interrupt TIMER1_COMPA taken. The return address, "
+                      "word hex 0029, label idle, was pushed, interrupts were disabled, "
+                      "and the CPU jumped to the vector at word hex 0016.", err)
+        self.assertIn("sbi PINB, 5. Toggle bit 5 of PORTB.", err)
+        self.assertIn("waited 7999978 cycles for an interrupt", err)
+        self.assertIn("the high byte is held in the TEMP register", err)
+
+    def test_held_output_follows_its_step(self):
+        # stdout and stderr are captured separately here, so check that the
+        # console holds lines during a narrated step and releases them after.
+        import io as _io
+        from atmega328p.cli import Console
+        buf = _io.StringIO()
+        c = Console(buf, accessible=True)
+        c.hold()
+        c.message("pin went high")
+        self.assertEqual(buf.getvalue(), "")
+        c.release()
+        self.assertEqual(buf.getvalue(), "pin went high\n")
+
     def test_pwm_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "p.asm"

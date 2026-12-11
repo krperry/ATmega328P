@@ -85,6 +85,25 @@ class Console:
         self.accessible = accessible
         self.text = ""
         self.pending = ""
+        self.holding = False
+        self.held: list[str] = []
+
+    def hold(self) -> None:
+        """Keep whole lines back (during a narrated step) until release()."""
+        self.holding = True
+
+    def release(self) -> None:
+        self.holding = False
+        for line in self.held:
+            self.stream.write(line)
+        self.held.clear()
+        self.stream.flush()
+
+    def _line(self, text: str) -> None:
+        if self.holding:
+            self.held.append(text)
+        else:
+            self.stream.write(text)
 
     def write(self, value: int) -> None:
         ch = chr(value)
@@ -104,13 +123,13 @@ class Console:
         elif self.text and not self.text.endswith("\n"):
             self.stream.write("\n")
             self.text += "\n"
-        self.stream.write(line + "\n")
+        self._line(line + "\n")
         self.stream.flush()
 
     def flush(self) -> None:
         if self.accessible:
             if self.pending:
-                self.stream.write(f"Output: {self.pending}\n")
+                self._line(f"Output: {self.pending}\n")
             self.pending = ""
         elif self.text and not self.text.endswith("\n"):
             self.stream.write("\n")
@@ -306,7 +325,8 @@ def cmd_run(args) -> int:
     cpu = board.cpu
     try:
         if acc and args.trace:
-            narrator = describe.StepNarrator(lambda s: say(s, sys.stderr), loaded.labels)
+            narrator = describe.StepNarrator(lambda s: say(s, sys.stderr), loaded.labels,
+                                             console.hold, console.release)
             start = cpu.cycles
             while not cpu.halted and cpu.cycles - start < args.max_cycles:
                 narrator.step(cpu)
@@ -407,7 +427,9 @@ class Debugger:
         self.labels = loaded.labels
         self.symbols = {k.upper(): v for k, v in loaded.symbols.items()}
         self.breaks: set[int] = set()
-        self.narrator = describe.StepNarrator(say, self.labels)
+        self.narrator = describe.StepNarrator(
+            say, self.labels, console.hold if console else None,
+            console.release if console else None)
 
     # ------------------------------------------------------------- helpers
     def addr_of(self, token: str) -> int:

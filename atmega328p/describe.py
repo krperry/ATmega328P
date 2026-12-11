@@ -174,6 +174,10 @@ def action_text(flash, addr: int, labels: dict[int, str] | None = None) -> str:
              "lpm": "Load r0 from program memory at the byte address in Z."}
     if spec.name in fixed:
         return fixed[spec.name]
+    if k == "ab" and m == "sbi" and io_name(a[0]).startswith("PIN"):
+        port = io_name(a[0])[3]
+        return (f"Toggle bit {a[1]} of PORT{port}. Writing 1 to a PIN register "
+                "flips the matching PORT bit.")
     if k == "ab":
         reg = io_name(a[0])
         return {"sbi": f"Set bit {a[1]} of {reg}.",
@@ -304,12 +308,26 @@ def pin_text(port: str, pin: int) -> str:
 class StepNarrator:
     """Runs one step and says what happened, in sentences."""
 
-    def __init__(self, say, labels: dict[int, str] | None = None):
+    def __init__(self, say, labels: dict[int, str] | None = None,
+                 before=None, after=None):
         self.say = say
         self.labels = labels or {}
         self.count = 0
+        # Called around each step, so chip output (serial lines, pin
+        # changes) can be held back and read after the step it came from.
+        self.before = before
+        self.after = after
 
     def step(self, cpu) -> None:
+        if self.before:
+            self.before()
+        try:
+            self._step(cpu)
+        finally:
+            if self.after:
+                self.after()
+
+    def _step(self, cpu) -> None:
         self.count += 1
         before = bytes(cpu.data)
         addr = cpu.pc
@@ -319,8 +337,9 @@ class StepNarrator:
         cpu.step()
         if cpu.last_irq is not None:          # an interrupt, not the instruction
             name = VECTORS[cpu.last_irq][0]
-            self.say(f"Step {self.count}: interrupt {name} taken. Jumped to its "
-                     f"vector at {hexword(cpu.pc)}.")
+            self.say(f"Step {self.count}: interrupt {name} taken. The return address, "
+                     f"{target_text(addr, self.labels)}, was pushed, interrupts were "
+                     f"disabled, and the CPU jumped to the vector at {hexword(cpu.pc)}.")
             return
         changes = self.changes(before, cpu)
         if cpu.idle_skipped:
@@ -331,6 +350,10 @@ class StepNarrator:
         if cpu.halted:
             why = STOP_REASONS.get(cpu.stop_reason, cpu.stop_reason)
             changes.append(f"stopped, because {why}")
+        if not changes:
+            note = _temp_note(cpu.flash, addr)
+            if note:
+                changes.append(note)
         result = "; ".join(changes) if changes else "nothing changed"
         self.say(f"Step {self.count}, at {hexword(addr)}: {instr} Result: {result}.")
 
@@ -363,3 +386,15 @@ class StepNarrator:
         if len(ram) > 4:
             out.append(f"and {len(ram) - 4} more SRAM bytes changed")
         return out
+
+
+def _temp_note(flash, addr: int) -> str | None:
+    """A write to a 16-bit timer register's high byte only fills TEMP."""
+    word = flash[addr]
+    d = decoder.decode(word)
+    if d and d[0].name == "sts":
+        name = NAME_AT.get(flash[(addr + 1) % len(flash)], "")
+        if name.startswith(("TCNT1", "OCR1", "ICR1")) and name.endswith("H"):
+            return ("the high byte is held in the TEMP register until the low "
+                    "byte is written")
+    return None
